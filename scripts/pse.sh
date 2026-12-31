@@ -9,7 +9,12 @@ mkdir -p out
 compose() { docker compose --env-file .env -f deploy/compose/compose.yml "$@"; }
 tools() { compose run --rm -T --no-deps tools "$@"; }
 lab() { docker compose -f deploy/compose/test.yml "$@"; }
-in_lab() { lab up -d --wait >/dev/null 2>&1; lab exec -T dev sh -c "$1"; }
+in_lab() {
+  # Docker refuses a container that asks for more processors than the computer has.
+  cpus=$(docker info --format '{{.NCPU}}'); [ "$cpus" -ge 8 ] || export PSE_TEST_CPUS="$cpus"
+  said=$(lab up -d --wait 2>&1) || { echo "$said"; exit 1; }
+  lab exec -T dev sh -c "$1"
+}
 need_running() { [ -f .env ] && [ -n "$(compose ps -q api 2>/dev/null)" ] || { echo "The system is not running. Start it with: up"; exit 1; }; }
 port() { echo "${PSE_PORT:-$(sed -n 's/^PSE_PORT=//p' .env)}"; }
 

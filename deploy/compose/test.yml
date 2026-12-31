@@ -27,7 +27,7 @@ services:
     init: true
     working_dir: /work
     mem_limit: 5g
-    cpus: 8
+    cpus: ${PSE_TEST_CPUS:-8}
     environment:
       PSE_TEST_PG: Host=db;Username=postgres;Password=postgres
       PSE_TEST_KAFKA: kafka:9092
