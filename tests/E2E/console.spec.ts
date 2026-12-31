@@ -129,6 +129,10 @@ test('a confirmed payment is settled by two people; a statement with mistakes be
   await expect(detail(page).getByText('97.00 was refunded after that and is taken from a later payout.')).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
 
+  // A statement lists what no earlier one did. This one takes that refund, so that the mistakes below are planted in payments.
+  await signIn(page, 'Olivia');
+  await importStatement(page, 'a correct statement');
+  await page.getByRole('button', { name: 'Sign out' }).click();
   await capture(page, 'Noodle Bar', 3); // the first planted mistake leaves a line out, so one would give an empty file
   await signIn(page, 'Olivia');
   await importStatement(page, 'a statement with 6 mistakes');
