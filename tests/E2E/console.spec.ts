@@ -311,8 +311,8 @@ test('a page that nobody touches says so, and an ended session explains itself',
   page.on('request', r => { told ||= 'pse-person' in r.headers(); });
   await expect.poll(() => told || byPerson.slice(before).includes(true), { timeout: 15_000 }).toBe(true);
 
-  // The same page with a company account, whose session has run out.
-  await page.evaluate(() => sessionStorage.setItem('pse-session', JSON.stringify({ name: 'olivia', role: 'operator', token: null })));
+  // The same page with a company account, whose session has run out. It is put in place as the next page opens: this one still asks for news, and would be signed out first.
+  await page.addInitScript(() => sessionStorage.setItem('pse-session', JSON.stringify({ name: 'olivia', role: 'operator', token: null })));
   await page.route('**/v1/session/options', r => r.fulfill({ json: { single_sign_on: 'Pse staff account', staff_keys: false, sandbox: false } }));
   await page.goto('/reconciliation');
   await expect(page.getByText('You were signed out because nothing happened here for a while')).toBeVisible();
