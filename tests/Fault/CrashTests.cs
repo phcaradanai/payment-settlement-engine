@@ -114,7 +114,7 @@ public sealed class WorkerCrashTests : FaultTest
     {
         await system.Merchant.CapturedAsync(10_000);
         await system.ReconcileAsync();
-        await using var second = Pse.Worker.WorkerApp.Build([], b => { foreach (var (k, v) in system.Settings("http://127.0.0.1:0")) b.Configuration[k] = v; b.WebHost.UseSetting("urls", "http://127.0.0.1:0"); });
+        await using var second = Pse.Worker.WorkerApp.Build([], b => PseSystem.Configure(b, system.Settings("http://127.0.0.1:0")));
         await second.StartAsync();
         var batch = await system.SettleAsync(system.MerchantId, "payout:timeout,payout:no_webhook");
         await system.WaitForBatchAsync(batch.Id, "PAID");

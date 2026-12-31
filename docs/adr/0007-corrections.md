@@ -19,6 +19,7 @@ Every journal except one kind belongs to a payment, a refund, a statement or a p
 | Merchant payable | The net of every captured payment that is not paid out |
 | Fee revenue | The fee, less what was returned, of the same payments |
 | Bank clearing | For received payments not paid out: everything that has not been refunded yet. For paid ones: refunds the provider has not taken yet. |
+| Merchant receivable (since [ADR 0008](0008-refunds-after-payout.md)) | What unfinished batches keep back |
 
 What is left is what the platform has earned, and what earlier corrections added. So a merchant's balance can be reduced only by as much as earlier corrections increased it.
 

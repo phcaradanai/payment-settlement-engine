@@ -41,6 +41,8 @@ public sealed class Refund
     public string Status { get; init; } = "";
     public string? Reason { get; init; }
     public string? ProviderRef { get; init; }
+    /// <summary>The money had already been paid out, so the merchant's share is taken back from a later payout.</summary>
+    public bool AfterPayout { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime? CompletedAt { get; init; }
     public DateTime? ProviderSettledAt { get; init; }

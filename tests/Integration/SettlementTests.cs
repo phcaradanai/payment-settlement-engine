@@ -70,17 +70,6 @@ public sealed class SettlementTests(PseSystem system) : IClassFixture<PseSystem>
         Assert.Equal(0, await system.PayableAsync(id));
     }
 
-    [Fact]
-    public async Task After_payout_a_refund_is_refused_explicitly()
-    {
-        var (id, user) = await system.NewMerchantAsync("shop", 300);
-        var payment = await user.CapturedAsync(10_000);
-        await system.ReconcileAsync();
-        var batch = await system.SettleAsync(id);
-        await system.WaitForBatchAsync(batch.Id, "PAID");
-        Assert.Equal("payment_in_settlement", (await user.Refund(payment)).Expect(409).Code);
-    }
-
     /// <summary>A merchant asks when the money comes, so a payment says which payout it is part of. A cancelled batch lets go of it.</summary>
     [Fact]
     public async Task A_payment_says_how_far_its_payout_has_come_and_only_to_its_own_merchant()
@@ -115,7 +104,7 @@ public sealed class SettlementTests(PseSystem system) : IClassFixture<PseSystem>
         var batch = Shared.Json.Read<Batch>(Assert.Single(created, r => r.Status == HttpStatusCode.Created).Raw);
         Assert.All(created.Where(r => r.Status != HttpStatusCode.Created), r => Assert.Equal("nothing_to_settle", r.Code));
 
-        await using var second = Pse.Worker.WorkerApp.Build([], b => { foreach (var (k, v) in system.Settings("http://127.0.0.1:0")) b.Configuration[k] = v; b.WebHost.UseSetting("urls", "http://127.0.0.1:0"); });
+        await using var second = Pse.Worker.WorkerApp.Build([], b => PseSystem.Configure(b, system.Settings("http://127.0.0.1:0")));
         await second.StartAsync();
         (await system.Approver.Post($"/v1/admin/settlements/{batch.Id}/approve", new { expected_amount_minor = batch.AmountMinor })).Expect(200);
         await system.WaitForBatchAsync(batch.Id, "PAID");

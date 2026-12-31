@@ -13,15 +13,15 @@ The first load trial showed it: at 100 requests per second, up to 60 sessions qu
 - `ledger.account.hot` marks the two platform accounts that every payment touches.
 - Their balance is spread over 16 rows in `ledger.balance_slot`. A journal picks its slot from a hash of its business event ID.
 - `ledger.account_balance` is now a view that adds the slots up. Every reader keeps working and always sees one number per account.
-- Merchant accounts and bank clearing keep a single row, because their "never negative" rule is checked on that row.
+- Merchant accounts keep a single row, because their "never negative" rule is checked on that row. Bank clearing keeps one as well: only statements and payouts touch it.
 
 ## What a slot must not weaken
 
 | Rule | Why it still holds |
 |---|---|
 | Balance = sum of postings | Same transaction as before. `verify` compares the postings with the sum of the slots. |
-| Merchant payable and bank clearing never negative | They are not spread. The `CHECK` on their row is unchanged. |
-| Fee revenue never negative | A single slot may be negative; only the sum has a meaning. A refund reverses at most the fee its own payment brought in, so payments cannot overdraw it. A manual adjustment could, so an adjustment locks **all** slots in order and is checked against the total, and since [ADR 0007](0007-corrections.md) also against the fees that refunds may still return. |
+| Merchant accounts never negative | They are not spread. The `CHECK` on their row is unchanged. |
+| No correction takes fee revenue or bank clearing below zero | Since [ADR 0008](0008-refunds-after-payout.md) facts may: a late refund that the provider has made is booked, also when that is bad. A single slot of fee revenue may be negative in any case; only the sum has a meaning. A manual adjustment is a decision and may not, so an adjustment locks **all** slots in order and is checked against the total, and since [ADR 0007](0007-corrections.md) also against the fees that refunds may still return. |
 | No deadlocks | One lock order for everyone: account ID, then slot. |
 
 Two tests cover this: `Hot_accounts_spread_over_slots_and_still_add_up` and `Racing_adjustments_cannot_overdraw_fee_revenue_although_its_balance_is_spread`.

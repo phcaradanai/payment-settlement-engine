@@ -1,0 +1,22 @@
+# Applies migrations with the owner of the tables. Nothing that serves requests ever has that password.
+# A finished job cannot be changed, so delete it before the next release: kubectl -n pse delete job migrate --ignore-not-found
+apiVersion: batch/v1
+kind: Job
+metadata: { name: migrate }
+spec:
+  backoffLimit: 3
+  template:
+    metadata: { labels: { app: migrate } }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, fsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: pse-tools
+          args: [migrate]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          envFrom: [{ configMapRef: { name: engine } }]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: secrets, mountPath: /secrets, readOnly: true }]
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 512Mi } }
+      volumes: [{ name: tmp, emptyDir: {} }, { name: secrets, secret: { secretName: pse-migrate, defaultMode: 0440 } }]

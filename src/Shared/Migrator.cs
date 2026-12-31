@@ -38,6 +38,11 @@ public static class Migrator
         return count;
     }
 
+    /// <summary>Whether the newest migration this build knows has been applied. A later release may have added more.</summary>
+    public static Task<bool> IsCurrentAsync(Db db, CancellationToken ct = default) =>
+        db.SingleOrDefaultAsync<bool>("select exists (select 1 from public.schema_migration where name = @Newest)", new { Newest = Newest.Value }, ct);
+    private static readonly Lazy<string> Newest = new(() => Scripts().Last().Name);
+
     /// <summary>
     /// Roles belong to the whole server while advisory locks belong to one database, so two databases that migrate at the same
     /// moment can collide here. The loser tries again on a new connection: Npgsql drops one that saw an internal error.

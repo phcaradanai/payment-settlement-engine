@@ -21,6 +21,8 @@ public sealed class Retention(Db db, WorkerOptions options)
             delete from pay.webhook_event where (provider, event_id) in (
                 select provider, event_id from pay.webhook_event where received_at < now() - @Age and status in ('PROCESSED', 'IGNORED') limit 1000)
             """, age, ct);
+        // Who signed in and when stays in the audit trail.
+        removed += await db.ExecuteAsync("delete from pay.staff_session where id in (select id from pay.staff_session where expires_at < now() - @Age limit 1000)", age, ct);
         return removed;
     }
 }

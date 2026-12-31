@@ -55,4 +55,13 @@ public static class Fees
             throw new ArgumentOutOfRangeException(nameof(refundedIncludingThis), "Refunds cannot exceed the captured amount.");
         return checked((long)((Int128)feeMinor * refundedIncludingThis / capturedMinor) - alreadyReversed);
     }
+
+    /// <summary>
+    /// What a refund costs the merchant, on top of the refunds before it that still wait for an answer. It never costs more than this, also if some of those are declined.
+    /// </summary>
+    public static long ShareOfRefund(Intent intent, long amountMinor)
+    {
+        var before = checked(intent.RefundedMinor + intent.RefundPendingMinor);
+        return amountMinor - Reversal(intent.FeeMinor, intent.CapturedMinor, checked(before + amountMinor), Reversal(intent.FeeMinor, intent.CapturedMinor, before, 0));
+    }
 }

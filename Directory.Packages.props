@@ -13,6 +13,9 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
+    <!-- Only here because the version that OpenIdConnect asks for has a known vulnerability (CVE-2026-128145). -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />

@@ -19,7 +19,8 @@ flowchart LR
     PDB[(its own database)]
   end
   M -->|API key, idempotency key| A
-  C -->|API key with a role| A
+  C -->|company sign-in or demo key| A
+  I[Company's<br/>identity provider] -.->|who, which role,<br/>second factor| A
   A --> DB
   W --> DB
   A -->|authorize, capture, void, refund| P
@@ -152,6 +153,8 @@ flowchart LR
   PO -->|confirmed| PAID[Journal: payable from bank]
 ```
 
+If the merchant owes us for [refunds after an earlier payout](../adr/0008-refunds-after-payout.md), the batch keeps that back. If the bank account does not hold enough, the payout waits.
+
 A merchant is only paid from money that has arrived: a provider statement confirmed it, or two people booked it with a [correction](../adr/0007-corrections.md) for exactly that payment.
 
 ## Data
@@ -159,7 +162,7 @@ A merchant is only paid from money that has arrived: a provider statement confir
 | Schema | Holds |
 |---|---|
 | `ledger` | Accounts, journals, postings, balance projection. Written only through `ledger.post_journal`. |
-| `pay` | Merchants, API keys, payments, refunds, provider attempts, idempotency keys, inbound webhooks |
+| `pay` | Merchants, API keys, staff and their sessions, payments, refunds, provider attempts, idempotency keys, inbound webhooks |
 | `settle` | Batches and their frozen items |
 | `recon` | Statements, lines, runs, cases |
 | `ops` | Outbox, inbox, notification deliveries, adjustments, audit trail, `verify_invariants()` |
@@ -170,6 +173,7 @@ What expires, removed by the worker every ten minutes:
 |---|---|
 | Finished idempotency keys | 72 hours after they finished |
 | Published events and their inbox marks, delivered notifications, webhooks that were processed or ignored | 30 days, longer than Kafka keeps its messages |
+| Sessions of staff | 30 days after they expired |
 | Unfinished keys, unpublished events, notifications that gave up, contradicting or unknown webhooks | Until someone has dealt with them |
 | Journals, payments, attempts, refunds, settlements, statements, cases, audit trail | For good. The application role has no right to delete them. |
 
@@ -186,3 +190,8 @@ Lock order, the same everywhere: attempt, then payment or batch, then balance ro
 | [0005](../adr/0005-balance-slots.md) | Spreading the two busiest balances |
 | [0006](../adr/0006-keep-plans-and-post-last.md) | Keeping query plans and posting the journal last |
 | [0007](../adr/0007-corrections.md) | What a manual correction may do |
+| [0008](../adr/0008-refunds-after-payout.md) | Refunding a payment that was already paid out |
+| [0009](../adr/0009-staff-sign-in.md) | Staff sign in with their company account |
+| [0010](../adr/0010-merchant-webhooks.md) | Notifications to any merchant on the internet |
+
+For use outside the demo: [running it for real](production.md) and [connecting a payment provider](provider-adapter.md).

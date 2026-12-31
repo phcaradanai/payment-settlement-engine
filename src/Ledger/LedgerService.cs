@@ -21,6 +21,8 @@ public static class PlatformAccounts
     public static readonly Guid ProviderClearing = new("00000000-0000-0000-0000-000000000001");
     public static readonly Guid BankClearing = new("00000000-0000-0000-0000-000000000002");
     public static readonly Guid FeeRevenue = new("00000000-0000-0000-0000-000000000003");
+    /// <summary>Our own money in the pool, less what merchants never paid back. Only corrections move it.</summary>
+    public static readonly Guid PlatformFunds = new("00000000-0000-0000-0000-000000000004");
 }
 
 public static class LedgerService
@@ -54,18 +56,34 @@ public static class LedgerService
         return lines;
     }
 
-    public static async Task<Guid> OpenMerchantAccountAsync(NpgsqlConnection c, Guid merchantId, string currency = Currency)
+    /// <summary>What we owe the merchant, and what the merchant owes us after a refund of money that was already paid out. ADR 0008.</summary>
+    /// <returns>The payable account.</returns>
+    public static async Task<Guid> OpenMerchantAccountsAsync(NpgsqlConnection c, Guid merchantId, string currency = Currency)
     {
-        var id = Guid.CreateVersion7();
+        var payable = Guid.CreateVersion7();
         await c.ExecuteAsync("""
-            insert into ledger.account (id, code, type, normal_side, currency, merchant_id, allow_negative)
-            values (@id, @Code, 'MERCHANT_PAYABLE', 'C', @currency, @merchantId, false)
-            """, new { id, Code = $"merchant_payable:{merchantId}:{currency}", currency, merchantId });
-        return id;
+            insert into ledger.account (id, code, type, normal_side, currency, merchant_id, allow_negative) values
+                (@payable, 'merchant_payable:' || @merchantId || ':' || @currency, 'MERCHANT_PAYABLE', 'C', @currency, @merchantId, false),
+                (@Receivable, 'merchant_receivable:' || @merchantId || ':' || @currency, 'MERCHANT_RECEIVABLE', 'D', @currency, @merchantId, false)
+            """, new { payable, Receivable = Guid.CreateVersion7(), currency, merchantId });
+        return payable;
     }
 
-    public static Task<Guid> MerchantAccountAsync(NpgsqlConnection c, Guid merchantId, string currency = Currency) =>
-        c.QuerySingleAsync<Guid>("select id from ledger.account where merchant_id = @merchantId and currency = @currency", new { merchantId, currency });
+    public static async Task<Guid> PayableAccountAsync(NpgsqlConnection c, Guid merchantId, string currency = Currency) =>
+        await MerchantAccountAsync(c, merchantId, "MERCHANT_PAYABLE", currency) ?? throw new InvalidOperationException($"Merchant {merchantId} has no payable account.");
+    /// <summary>Opens the account if there is none: a copy of an earlier release may have created this merchant while the new one was already starting.</summary>
+    public static async Task<Guid> ReceivableAccountAsync(NpgsqlConnection c, Guid merchantId, string currency = Currency)
+    {
+        if (await MerchantAccountAsync(c, merchantId, "MERCHANT_RECEIVABLE", currency) is { } account) return account;
+        await c.ExecuteAsync("""
+            insert into ledger.account (id, code, type, normal_side, currency, merchant_id, allow_negative)
+            values (@Id, 'merchant_receivable:' || @merchantId || ':' || @currency, 'MERCHANT_RECEIVABLE', 'D', @currency, @merchantId, false) on conflict do nothing
+            """, new { Id = Guid.CreateVersion7(), currency, merchantId });
+        return (await MerchantAccountAsync(c, merchantId, "MERCHANT_RECEIVABLE", currency))!.Value;
+    }
+
+    private static Task<Guid?> MerchantAccountAsync(NpgsqlConnection c, Guid merchantId, string type, string currency) =>
+        c.QuerySingleOrDefaultAsync<Guid?>("select id from ledger.account where merchant_id = @merchantId and type = @type and currency = @currency", new { merchantId, type, currency });
 }
 
 public sealed record InvariantResult(string Check, long Violations, string? Sample);

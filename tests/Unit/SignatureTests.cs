@@ -13,6 +13,17 @@ public class SignatureTests
 
     [Fact] public void A_valid_signature_passes() => Assert.Equal(SignatureResult.Valid, Verify(Signatures.Sign(Body, "current", Now)));
     [Fact] public void The_previous_secret_works_during_rotation() => Assert.Equal(SignatureResult.Valid, Verify(Signatures.Sign(Body, "old", Now), secrets: ["current", "old"]));
+    [Fact] public void Both_secrets_verify_what_was_signed_with_both()
+    {
+        var header = Signatures.Sign(Body, Now, "new", "old");
+        foreach (var secret in new[] { "new", "old" }) Assert.Equal(SignatureResult.Valid, Verify(header, secrets: [secret]));
+        Assert.Equal(SignatureResult.Mismatch, Verify(header, secrets: ["other"]));
+    }
+
+    /// <summary>The example of the Standard Webhooks specification.</summary>
+    [Fact] public void The_standard_header_matches_the_published_example() => Assert.Equal("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
+        Signatures.SignStandard("msg_p5jXN8AQM9LWM0D4loKWxJek", "{\"test\": 2432232314}"u8, DateTimeOffset.FromUnixTimeSeconds(1614265330), "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"));
+
     [Fact] public void A_removed_secret_stops_working() => Assert.Equal(SignatureResult.Mismatch, Verify(Signatures.Sign(Body, "old", Now)));
     [Fact] public void An_empty_configured_secret_never_matches() => Assert.Equal(SignatureResult.Mismatch, Verify(Signatures.Sign(Body, "", Now), secrets: [""]));
 

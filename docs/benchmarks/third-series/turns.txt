@@ -1,0 +1,31 @@
+# 2026-12-31, after the third series. "old" is commit d485259, "new" the version of the third series. Each has its own database, both stand on the same laptop.
+# per flow: CPU time of each container and commits. others: everything else in the Docker machine, the load generator included.
+
+# 100 requests/s, 20 s each
+old 100/s | total p95 75 ms p99 206 ms, own p95 28 ms p99 205 ms | per flow: db 31.8 api 29.6 worker 6.0 cpu-ms, 29.4 commits | others 2.8 cores
+new 100/s | total p95 63 ms p99 69 ms, own p95 17 ms p99 23 ms | per flow: db 30.4 api 28.4 worker 5.0 cpu-ms, 29.9 commits | others 2.6 cores
+new 100/s | total p95 65 ms p99 73 ms, own p95 18 ms p99 25 ms | per flow: db 30.2 api 29.5 worker 5.4 cpu-ms, 30.0 commits | others 2.7 cores
+old 100/s | total p95 60 ms p99 64 ms, own p95 14 ms p99 18 ms | per flow: db 27.0 api 26.1 worker 4.9 cpu-ms, 29.9 commits | others 2.4 cores
+old 100/s | total p95 60 ms p99 65 ms, own p95 15 ms p99 18 ms | per flow: db 28.6 api 26.0 worker 4.8 cpu-ms, 29.5 commits | others 2.5 cores
+new 100/s | total p95 481 ms p99 2061 ms, own p95 344 ms p99 2059 ms | per flow: db 84.7 api 38.5 worker 7.8 cpu-ms, 29.5 commits | others 2.8 cores
+new 100/s | total p95 70 ms p99 85 ms, own p95 23 ms p99 36 ms | per flow: db 38.1 api 31.6 worker 6.1 cpu-ms, 30.2 commits | others 3.2 cores
+old 100/s | total p95 62 ms p99 67 ms, own p95 16 ms p99 20 ms | per flow: db 29.7 api 28.6 worker 5.6 cpu-ms, 29.8 commits | others 2.8 cores
+
+# 100 requests/s, 15 s each, counted with pg_stat_statements in the main database only (without the simulated provider's)
+old | total p95 552 ms p99 1538 ms, own p95 447 ms p99 1338 ms | statements 71.9, pages 1266, planned 12.95, plan ms 14.11, exec ms 41.85, wal kB 25.1
+new | total p95 65 ms p99 73 ms, own p95 19 ms p99 26 ms | statements 72.4, pages 1110, planned 3.02, plan ms 0.63, exec ms 11.67, wal kB 25.6
+new | total p95 66 ms p99 71 ms, own p95 20 ms p99 25 ms | statements 72.2, pages 1144, planned 3.29, plan ms 0.93, exec ms 11.37, wal kB 25.4
+old | total p95 63 ms p99 68 ms, own p95 17 ms p99 22 ms | statements 71.8, pages 966, planned 10.35, plan ms 1.40, exec ms 11.88, wal kB 25.5
+
+# 250 requests/s, 15 s each
+old 250/s | total p95 754 ms p99 1307 ms, own p95 640 ms p99 973 ms | per flow: db 54.4 api 25.4 worker 4.3 cpu-ms, 25.5 commits | others 3.2 cores
+new 250/s | total p95 70 ms p99 87 ms, own p95 23 ms p99 34 ms | per flow: db 35.1 api 25.2 worker 4.1 cpu-ms, 27.1 commits | others 3.6 cores
+new 250/s | total p95 237 ms p99 2167 ms, own p95 147 ms p99 1680 ms | per flow: db 35.9 api 23.4 worker 4.2 cpu-ms, 25.2 commits | others 3.6 cores
+old 250/s | total p95 86 ms p99 172 ms, own p95 36 ms p99 94 ms | per flow: db 40.0 api 25.4 worker 4.2 cpu-ms, 26.5 commits | others 3.7 cores
+old 250/s | total p95 344 ms p99 657 ms, own p95 221 ms p99 505 ms | per flow: db 43.7 api 25.2 worker 4.0 cpu-ms, 25.8 commits | others 3.4 cores
+new 250/s | total p95 70 ms p99 88 ms, own p95 22 ms p99 38 ms | per flow: db 31.7 api 25.0 worker 3.4 cpu-ms, 26.6 commits | others 3.4 cores
+new 250/s | total p95 355 ms p99 589 ms, own p95 233 ms p99 486 ms | per flow: db 54.1 api 25.9 worker 5.2 cpu-ms, 26.1 commits | others 3.3 cores
+old 250/s | total p95 268 ms p99 485 ms, own p95 187 ms p99 327 ms | per flow: db 49.6 api 27.0 worker 5.1 cpu-ms, 27.2 commits | others 4.8 cores
+
+# The disk without this system: an empty PostgreSQL 17 of its own, 200 commits per second for 170 s, one short row each (pgbench -c 4 -R 200)
+33529 commits, over 250 ms: 1320, worst 3409 ms, in four groups and a few single ones

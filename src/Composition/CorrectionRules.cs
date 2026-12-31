@@ -34,6 +34,10 @@ public sealed class CorrectionRules : ICorrectionRules
         // An import decides about the same operations, and another approval about the same reserves. Whoever comes second sees what the first did.
         await ReconciliationService.LockAsync(c);
         var operation = await FindReceivedAsync(c, caseId, postings, forUpdate: true);
+        // A new batch takes a debt back and a refund counts on what we owe. Both lock the merchant first, so that nobody gives up the same money meanwhile.
+        await c.ExecuteAsync("""
+            select 1 from pay.merchant where id in (select merchant_id from ledger.account where id = any(@Accounts)) order by id for no key update
+            """, new { Accounts = postings.Select(p => p.AccountId).ToArray() });
         if (operation is null) return null;
         await c.ExecuteAsync(operation.RefundId is null
             ? "update pay.payment_intent set provider_settled_at = clock_timestamp(), version = version + 1, updated_at = clock_timestamp() where id = @IntentId"
@@ -69,8 +73,8 @@ public sealed class CorrectionRules : ICorrectionRules
 
     /// <summary>
     /// What an account holds beyond the needs of payments that are not finished: a merchant is still owed the net of everything not paid out,
-    /// fees can still go back with a refund, and the bank must still cover both. Only a correction can eat into that, and then a payout or
-    /// refund the provider has already made could not be booked any more.
+    /// fees can still go back with a refund, and the bank must still cover both. A payout under way still takes back part of a merchant's debt.
+    /// Only a correction can eat into that, and then a payout or refund the provider has already made could not be booked any more.
     /// One statement, because two would judge the balance of one moment by the payments of another.
     /// </summary>
     private const string Spare = """
@@ -81,27 +85,31 @@ public sealed class CorrectionRules : ICorrectionRules
             left join (select intent_id, sum(amount_minor) as received_minor from pay.refund where provider_settled_at is not null group by intent_id) r on r.intent_id = i.id
             left join (select t.intent_id from settle.item t join settle.batch b on b.id = t.batch_id where b.status = 'PAID' and t.released_at is null) p on p.intent_id = i.id
             where i.status = 'CAPTURED')
-        select a.id, a.code, b.balance_minor - case a.type
+        select a.id, a.code, a.normal_side = 'D' as is_debit, b.balance_minor - case a.type
             when 'MERCHANT_PAYABLE' then (select coalesce(sum(captured_minor - refunded_minor - fee_minor), 0) from captured where merchant_id = a.merchant_id and not paid_out)
             when 'FEE_REVENUE' then (select coalesce(sum(fee_minor), 0) from captured where not paid_out)
+            when 'MERCHANT_RECEIVABLE' then (select coalesce(sum(recovered_minor), 0) from settle.batch where merchant_id = a.merchant_id and status in ('OPEN', 'LOCKED', 'PROCESSING', 'UNKNOWN'))
+            when 'PLATFORM_FUNDS' then 0
             else (select coalesce(sum(case when paid_out then refunded_minor else captured_minor end - refunds_received_minor), 0) from captured where received)
-            end as spare
-        from ledger.account a join ledger.account_balance b on b.account_id = a.id where a.id = any(@Accounts) order by a.code
+            end as spare, b.balance_minor::numeric as balance
+        from ledger.account a join ledger.account_balance b on b.account_id = a.id where a.id = any(@accounts) order by a.code
         """;
 
     /// <param name="posted">Whether the balances already contain this correction.</param>
     private static async Task RequireReservesAsync(NpgsqlConnection c, IReadOnlyList<Posting> postings, bool posted)
     {
-        // How much each spare amount changes. Money received by a correction raises what the bank must cover by the same amount.
-        var change = postings.Select(p => p.AccountId).Where(id => id != PlatformAccounts.ProviderClearing).Append(PlatformAccounts.BankClearing).Distinct().ToDictionary(id => id,
-            id => id == PlatformAccounts.BankClearing ? -Credit(postings, id) - Credit(postings, PlatformAccounts.ProviderClearing) : Credit(postings, id));
-        var reduced = change.Where(x => x.Value < 0).Select(x => x.Key).ToArray();
-        if (reduced.Length == 0) return;
-        foreach (var (id, code, spare) in await c.QueryAsync<(Guid, string, decimal)>(Spare, new { Accounts = reduced }))
+        var accounts = postings.Select(p => p.AccountId).Where(id => id != PlatformAccounts.ProviderClearing).Append(PlatformAccounts.BankClearing).Distinct().ToArray();
+        foreach (var (id, code, isDebit, spare, balance) in await c.QueryAsync<(Guid, string, bool, decimal, decimal)>(Spare, new { accounts }))
         {
-            var available = posted ? spare - change[id] : spare;
-            if (available + change[id] < 0)
-                throw DomainException.Conflict("needed_by_payments", $"Open payments still need what is in {code}. A correction can take at most {Math.Max(0, available)} satang from it, and this one takes {-change[id]}.");
+            var moved = isDebit ? -Credit(postings, id) : Credit(postings, id);
+            // How much the spare amount changes. Money received by a correction raises what the bank must cover by the same amount.
+            var change = moved - (id == PlatformAccounts.BankClearing ? Credit(postings, PlatformAccounts.ProviderClearing) : 0);
+            var available = posted ? spare - change : spare;
+            if (change < 0 && available + change < 0)
+                throw DomainException.Conflict("needed_by_payments", $"Open payments still need what is in {code}. A correction can take at most {Math.Max(0, available)} satang from it, and this one takes {-change}.");
+            // The ledger refuses this when it is posted. Whoever proposes it should hear it now.
+            if (!posted && moved < 0 && balance + moved < 0)
+                throw DomainException.Conflict("balance_would_be_negative", $"{code} holds {balance} satang, and this correction takes {-moved}. If the money is missing, first book what we put in ourselves.");
         }
     }
 

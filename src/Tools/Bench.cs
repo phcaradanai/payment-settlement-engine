@@ -16,7 +16,7 @@ public static class Bench
     {
         var wanted = lab.Number("merchants", 1000);
         await using var db = Db.Create(lab.Need("Database:ConnectionString"));
-        var access = new AccessService(db, new NotificationOptions());
+        var access = new AccessService(db, new NotificationOptions(), new AccessOptions());
         var have = await db.QueryAsync<Guid>("select id from pay.merchant where name like 'Bench merchant %' order by name limit @wanted", new { wanted });
         await Parallel.ForAsync(have.Count, wanted, new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (i, _) => await access.CreateMerchantAsync(Actor.System, $"Bench merchant {i + 1:D4}", 250 + i % 100, null));
         have = await db.QueryAsync<Guid>("select id from pay.merchant where name like 'Bench merchant %' order by name limit @wanted", new { wanted });
@@ -99,7 +99,7 @@ public static class Bench
         await c.ExecuteAsync("vacuum analyze", commandTimeout: 300);
         var busy = await c.QuerySingleAsync<(Guid Account, long Postings)>("select account_id, count(*) from ledger.posting group by account_id order by count(*) desc limit 1", commandTimeout: 120);
         // An index earns its keep on the merchant who has been quiet the longest: without one, everybody else's newer rows are read first.
-        var quiet = await c.QuerySingleAsync<(Guid Merchant, Guid Account)>("select i.merchant_id, a.id from pay.payment_intent i join ledger.account a on a.merchant_id = i.merchant_id where i.captured_minor > 0 group by 1, 2 order by max(i.created_at) limit 1", commandTimeout: 120);
+        var quiet = await c.QuerySingleAsync<(Guid Merchant, Guid Account)>("select i.merchant_id, a.id from pay.payment_intent i join ledger.account a on a.merchant_id = i.merchant_id and a.type = 'MERCHANT_PAYABLE' where i.captured_minor > 0 group by 1, 2 order by max(i.created_at) limit 1", commandTimeout: 120);
         var sizes = await c.QuerySingleAsync<(long Postings, long Intents, long Attempts)>("select (select count(*) from ledger.posting), (select count(*) from pay.payment_intent), (select count(*) from pay.attempt)");
         var account = busy.Account;
 

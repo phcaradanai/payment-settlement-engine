@@ -3,9 +3,11 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Pse.Composition;
+using Pse.Payments;
 using Pse.Shared;
 
 namespace Pse.Api;
@@ -24,8 +26,11 @@ public static partial class ApiApp
     {
         var builder = WebApplication.CreateBuilder(args);
         configure?.Invoke(builder);
+        builder.Configuration.AddPseSecrets();
+        ProductionRules.Require(builder.Configuration, builder.Environment.EnvironmentName, ProductionRules.Part.Api);
+        var http = builder.Configuration.GetSection("Http").Get<HttpOptions>() ?? new HttpOptions();
+        var requireHttps = http.RequireHttps || Installation.IsProduction(builder.Environment.EnvironmentName);
         var sandbox = builder.Configuration.GetSection("Sandbox").Get<SandboxOptions>() ?? new SandboxOptions();
-        if (sandbox.Enabled && builder.Environment.IsProduction()) throw new InvalidOperationException("Sandbox:Enabled hands out demo tokens and must be off in Production.");
         var limits = new RateLimits(builder.Configuration.GetValue("RateLimit:PerSecond", 50), builder.Configuration.GetValue("RateLimit:PerAddress", 1000));
 
         builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize = 11 * 1024 * 1024; k.AddServerHeader = false; });
@@ -34,6 +39,8 @@ public static partial class ApiApp
         builder.Services.AddPseCore(builder.Configuration);
         builder.Services.AddSingleton(sandbox);
         builder.Services.AddHttpClient("simulator");
+        var sso = builder.Configuration.GetSection("Sso").Get<SsoOptions>() ?? new SsoOptions();
+        StaffSignIn.Add(builder.Services, sso);
         builder.Services.AddOpenApi("v1");
         builder.Services.AddProblemDetails();
         builder.Services.ConfigureHttpJsonOptions(o =>
@@ -57,10 +64,19 @@ public static partial class ApiApp
             o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
                 !context.Request.Path.StartsWithSegments("/v1") || context.Request.Path.StartsWithSegments("/v1/webhooks")
                     ? RateLimitPartition.GetNoLimiter("open")
-                    : RateLimits.Partition(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", limits.PerAddress));
+                    : RateLimits.Partition(RateLimits.NameOf(context.Connection.RemoteIpAddress), limits.PerAddress));
         });
 
         var app = builder.Build();
+        if (http.TrustedProxies.Length > 0)
+        {
+            // Without a list, anyone could name an address of their choice and get a fresh rate limit with every request.
+            var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto, ForwardLimit = 1 };
+            forwarded.KnownIPNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            foreach (var network in http.TrustedProxies) forwarded.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+            app.UseForwardedHeaders(forwarded);
+        }
         app.Use((context, next) =>
         {
             var provider = Telemetry.TrackProviderWait();
@@ -72,6 +88,8 @@ public static partial class ApiApp
                 if (provider.Value > 0) headers["Server-Timing"] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"provider;dur={provider.Value:0.0}");
                 headers.XContentTypeOptions = "nosniff";
                 headers["Referrer-Policy"] = "no-referrer";
+                headers["Cross-Origin-Opener-Policy"] = "same-origin";
+                if (requireHttps && context.Request.IsHttps) headers.StrictTransportSecurity = "max-age=31536000; includeSubDomains";
                 headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
                 if (context.Request.Path.StartsWithSegments("/v1")) headers.CacheControl = "no-store";
                 return Task.CompletedTask;
@@ -80,6 +98,9 @@ public static partial class ApiApp
         });
         // The handler logs what is our fault. The framework would log every refused request as a crash, with its stack trace.
         app.UseExceptionHandler(new ExceptionHandlerOptions { ExceptionHandler = HandleErrorAsync, SuppressDiagnosticsCallback = _ => true });
+        // Refused and not redirected: whoever sent a key in the clear has to notice.
+        if (requireHttps) app.Use((context, next) => context.Request.IsHttps || context.Request.Path.StartsWithSegments("/health") ? next(context)
+            : WriteProblemAsync(context, 403, "https_required", "Use https. If a key was sent with this request, replace it."));
         app.UseDefaultFiles();
         app.UseStaticFiles();
         app.UseRouting();
@@ -95,13 +116,17 @@ public static partial class ApiApp
             await context.Response.SendFileAsync(index);
         });
         app.UseRateLimiter();
+        if (sso.Enabled) app.UseAuthentication(); // Only for the way back from the company's sign-in page.
         app.UseMiddleware<AuthMiddleware>();
 
         app.MapGet("/health/live", () => "ok").ExcludeFromDescription();
-        app.MapGet("/health/ready", async (Db db, CancellationToken ct) => await db.SingleOrDefaultAsync<int>("select 1", ct: ct) == 1 ? Results.Ok("ok") : Results.StatusCode(503)).ExcludeFromDescription();
+        // Not ready before the database is reachable and has the tables this build was written for.
+        var readiness = new Readiness(app.Services.GetRequiredService<Db>());
+        app.MapGet("/health/ready", async () => await readiness.IsReadyAsync() ? Results.Ok("ok") : Results.Text("waiting for migrations", statusCode: 503)).ExcludeFromDescription();
         app.MapOpenApi();
         MerchantEndpoints.Map(app);
         AdminEndpoints.Map(app);
+        StaffSignIn.Map(app, sso, app.Services.GetRequiredService<AccessOptions>(), app.Services.GetRequiredService<ProviderOptions>());
         SandboxEndpoints.Map(app, sandbox);
         return app;
     }

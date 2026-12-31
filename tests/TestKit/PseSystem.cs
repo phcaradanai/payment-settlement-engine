@@ -129,12 +129,14 @@ public class PseSystem : IAsyncLifetime
     protected virtual async Task StartHostsAsync(Dictionary<string, string?> simulatorSettings)
     {
         provider = ProviderSimulator.SimulatorApp.Build([], b => Configure(b, simulatorSettings));
-        Api = Pse.Api.ApiApp.Build([], b => Configure(b, Settings(ApiUrl)));
+        Api = NewApi(ApiUrl);
         Worker = Pse.Worker.WorkerApp.Build([], b => Configure(b, Settings("http://127.0.0.1:0")));
         await provider.StartAsync();
         await Api.StartAsync();
         if (RunWorker) await Worker.StartAsync();
     }
+
+    public WebApplication NewApi(string url) => Pse.Api.ApiApp.Build([], b => Configure(b, Settings(url)));
 
     protected virtual async Task StopHostsAsync()
     {
@@ -146,7 +148,7 @@ public class PseSystem : IAsyncLifetime
 
     public async Task<(Guid Id, ApiUser User)> NewMerchantAsync(string name, int feeBps, string? webhookPath = null)
     {
-        var access = new AccessService(Db.App, new NotificationOptions { AllowedHosts = [new Uri(ProviderUrl).Authority] });
+        var access = new AccessService(Db.App, new NotificationOptions { AllowedHosts = [new Uri(ProviderUrl).Authority] }, new AccessOptions());
         var id = await access.CreateMerchantAsync(Actor.System, name, feeBps, webhookPath is null ? null : ProviderUrl + webhookPath);
         var key = await Db.App.InTransactionAsync(c => AccessService.IssueAsync(c, Roles.Merchant, id, name));
         return (id, User(key.Token));
@@ -198,11 +200,13 @@ public class PseSystem : IAsyncLifetime
         if (approve) (await Approver.Post($"/v1/admin/settlements/{batch.Id}/approve", new { expected_amount_minor = batch.AmountMinor })).Expect(200);
         return batch;
     }
-    public async Task<string> BatchStatusAsync(Guid id) => (await Auditor.Get($"/v1/admin/settlements/{id}")).Expect(200).Json.GetProperty("batch").GetProperty("status").GetString()!;
-    public Task WaitForBatchAsync(Guid id, string status) => WaitAsync($"batch to become {status}", async () => await BatchStatusAsync(id) == status);
+    public async Task<string> BatchStatusAsync(Guid id, Browser? reader = null) =>
+        (reader is null ? await Auditor.Get($"/v1/admin/settlements/{id}") : await reader.Api(HttpMethod.Get, $"/v1/admin/settlements/{id}")).Expect(200).Json.GetProperty("batch").GetProperty("status").GetString()!;
+    public Task WaitForBatchAsync(Guid id, string status, Browser? reader = null) => WaitAsync($"batch to become {status}", async () => await BatchStatusAsync(id, reader) == status);
 
-    private static void Configure(WebApplicationBuilder b, Dictionary<string, string?> settings)
+    public static void Configure(WebApplicationBuilder b, Dictionary<string, string?> settings)
     {
+        b.Environment.EnvironmentName = "Testing";
         b.Configuration.AddInMemoryCollection(settings);
         b.WebHost.UseSetting("urls", settings["urls"]);
         b.Logging.ClearProviders();

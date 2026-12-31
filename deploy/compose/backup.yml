@@ -1,0 +1,77 @@
+# Continuous backup, added on top of compose.yml by `up` when .env says PSE_BACKUP=on.
+# Every change reaches a second volume within moments, so the database can be restored to any point in time since the oldest base backup.
+# On one machine this protects against mistakes and a broken database, not against losing the machine: put the archive somewhere else for that.
+x-pg: &pg
+  image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+  user: postgres
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [lab]
+  mem_limit: 256m
+
+x-as-backup: &as-backup
+  PGHOST: db
+  PGUSER: pse_backup
+  PGAPPNAME: pse_backup
+  PGPASSWORD: ${PSE_DB_BACKUP_PASSWORD:-$PSE_DB_ADMIN_PASSWORD}
+
+services:
+  db:
+    # As in compose.yml, without the last setting: whether a payment waits for the archive is decided by backup-role.
+    command: >-
+      postgres -c max_connections=200 -c shared_buffers=512MB -c effective_cache_size=1GB -c max_wal_size=2GB
+      -c log_lock_waits=on -c deadlock_timeout=200ms -c log_min_duration_statement=1000
+      -c hba_file=/etc/pse/pg_hba.conf -c max_slot_wal_keep_size=8GB
+
+  # Creates the role that may copy the database and nothing else, and the slot.
+  backup-role:
+    <<: *pg
+    user: root
+    cap_add: [CHOWN]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${PSE_DB_ADMIN_PASSWORD}
+      PGOPTIONS: -c synchronous_commit=local # Must not wait for the receiver that starts after it.
+      BACKUP_PASSWORD: ${PSE_DB_BACKUP_PASSWORD:-$PSE_DB_ADMIN_PASSWORD}
+      # With PSE_BACKUP_SYNC=pse_backup a payment only counts as recorded once the archive has it too. Nothing that was confirmed can then be
+      # lost with the database, but while the archive is down nothing can be recorded either.
+      SYNC: ${PSE_BACKUP_SYNC:-}
+    entrypoint: ["sh", "/backup/role.sh"]
+    volumes: ["archive:/archive", "./backup:/backup:ro"]
+    depends_on: { db: { condition: service_healthy } }
+
+  # Receives every change as it happens.
+  backup-wal:
+    <<: *pg
+    restart: unless-stopped
+    environment: *as-backup
+    entrypoint: ["pg_receivewal", "-D", "/archive/wal", "--slot=pse_backup", "--synchronous", "--no-password"]
+    volumes: ["archive:/archive"]
+    depends_on: { backup-role: { condition: service_completed_successfully } }
+
+  # A full copy once a day. Keeps the newest PSE_BACKUP_KEEP and the changes since the oldest of them.
+  backup-base:
+    <<: *pg
+    restart: unless-stopped
+    environment: *as-backup
+    entrypoint: ["sh", "/backup/base.sh"]
+    command: ["${PSE_BACKUP_EVERY_SECONDS:-86400}", "${PSE_BACKUP_KEEP:-7}"]
+    volumes: ["archive:/archive", "./backup:/backup:ro"]
+    depends_on: { backup-role: { condition: service_completed_successfully } }
+
+  # The other direction. Used by scripts/pitr-drill.sh and described in docs/runbooks/backup-restore.md.
+  db-pitr:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    profiles: [drill]
+    networks: [lab]
+    shm_size: 256m
+    mem_limit: 2g
+    environment: { TARGET_TIME: "${PSE_RESTORE_TO:-}" }
+    entrypoint: ["sh", "/backup/restore.sh"]
+    volumes: ["archive:/archive:ro", "./backup:/backup:ro"]
+    tmpfs: ["/var/lib/postgresql/data:size=1500m"]
+    healthcheck: { test: ["CMD-SHELL", "[ \"$$(psql -U postgres -d pse -Atc 'select pg_is_in_recovery()')\" = f ]"], interval: 1s, timeout: 3s, retries: 120 }
+
+volumes: { archive: {} }

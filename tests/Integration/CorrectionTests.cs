@@ -10,7 +10,7 @@ public abstract class CorrectionTestBase : ReconciliationTestBase
     protected static readonly Guid Bank = PlatformAccounts.BankClearing, Provider = PlatformAccounts.ProviderClearing, Fees = PlatformAccounts.FeeRevenue;
 
     protected async Task<Guid> PayableAccountAsync(Guid merchant) =>
-        await system.Db.App.SingleOrDefaultAsync<Guid>("select id from ledger.account where merchant_id = @merchant", new { merchant });
+        await system.Db.App.SingleOrDefaultAsync<Guid>("select id from ledger.account where merchant_id = @merchant and type = 'MERCHANT_PAYABLE'", new { merchant });
 
     protected Task<ApiResult> ProposeAsync(Guid? caseId, params (Guid Account, string Side, long Amount)[] lines) => system.Operator.Post("/v1/admin/ledger/adjustments",
         new { reason = "written for this test", case_id = caseId, postings = lines.Select(l => new { account_id = l.Account, side = l.Side, amount_minor = l.Amount }) });
@@ -179,6 +179,23 @@ public sealed class CorrectionReceiptTests : CorrectionTestBase
         Assert.Equal((0, 0), await CountsAsync(system.Operator.Post("/v1/admin/reconciliation/rerun", new { source = "mock" })));
         Assert.Equal(6_000, await system.BalanceAsync("bank_clearing:THB"));
         await system.WaitForBatchAsync((await system.SettleAsync(system.MerchantId)).Id, "PAID");
+    }
+
+    /// <summary>The bank account of a late refund may hold less than the refund. Whoever proposes the correction hears that at once, and not the approver.</summary>
+    [Fact]
+    public async Task A_late_refund_can_be_corrected_once_the_bank_account_can_carry_it()
+    {
+        (await system.Approver.SendAsync(HttpMethod.Put, $"/v1/admin/merchants/{system.MerchantId}/receivable-limit", new { limit_minor = 10_000, reason = "known shop" })).Expect(204);
+        var payment = await system.Merchant.CapturedAsync(10_000);
+        await system.ReconcileAsync();
+        await system.WaitForBatchAsync((await system.SettleAsync(system.MerchantId)).Id, "PAID");
+        (await system.Merchant.Refund(payment)).Expect(200);
+        await ImportChangedAsync(await system.CutStatementAsync(), ",10000,0,10000,", ",9999,0,9999,");
+        var id = await OnlyOpenCaseAsync();
+        Assert.Equal("balance_would_be_negative", (await ProposeAsync(id, (Provider, "D", 10_000), (Bank, "C", 10_000))).Expect(409).Code);
+        await CorrectAsync(null, (Bank, "D", 9_700), (PlatformAccounts.PlatformFunds, "C", 9_700));
+        await CorrectAsync(id, (Provider, "D", 10_000), (Bank, "C", 10_000));
+        Assert.Equal((0, 0), (await system.BalanceAsync("bank_clearing:THB"), await system.BalanceAsync("provider_clearing:THB")));
     }
 
     [Fact]

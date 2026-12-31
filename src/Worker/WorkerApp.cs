@@ -17,6 +17,10 @@ public sealed class WorkerOptions
     /// <summary>Comma separated Kafka brokers. Empty delivers outbox events in-process, for tests and minimal setups.</summary>
     public string Brokers { get; set; } = "";
     public string Topic { get; set; } = "pse.events";
+    /// <summary>Copies of the topic when it has to be created. With 3 or more, two of them must have an event before it counts as sent.</summary>
+    public short TopicReplicas { get; set; } = 1;
+    /// <summary>Handed to the Kafka client as they are, for TLS and credentials: security.protocol, sasl.mechanism, sasl.username, sasl.password, ssl.ca.location.</summary>
+    public Dictionary<string, string> Kafka { get; set; } = [];
 }
 
 public static class WorkerApp
@@ -25,6 +29,8 @@ public static class WorkerApp
     {
         var builder = WebApplication.CreateBuilder(args);
         configure?.Invoke(builder);
+        builder.Configuration.AddPseSecrets();
+        ProductionRules.Require(builder.Configuration, builder.Environment.EnvironmentName, ProductionRules.Part.Worker);
         var options = builder.Configuration.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions();
         builder.AddPseTelemetry("worker");
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning).AddFilter("System.Net.Http", LogLevel.Warning);

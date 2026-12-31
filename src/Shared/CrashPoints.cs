@@ -16,7 +16,7 @@ public static class CrashPoints
 
     private static readonly string? Armed =
         Environment.GetEnvironmentVariable("PSE_ALLOW_CRASH_POINTS") == "true" &&
-        !string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Production", StringComparison.OrdinalIgnoreCase)
+        !Installation.IsProduction(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"))
             ? Environment.GetEnvironmentVariable("PSE_CRASH_POINT") : null;
 
     public static void Hit(string name)

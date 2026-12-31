@@ -36,6 +36,13 @@ public sealed class ProviderOptions
     public int TimeoutMs { get; set; } = 2000;
     /// <summary>Current secret first; add the previous one while rotating.</summary>
     public string[] WebhookSecrets { get; set; } = [];
+    /// <summary>The provider is the simulator, which can be told to fail. A real one cannot, so there nobody may ask for it.</summary>
+    public bool Sandbox { get; set; } = true;
+
+    public void RequireSandboxFor(string? scenario)
+    {
+        if (scenario is not null && !Sandbox) throw DomainException.Invalid("sandbox_only", "sandbox_scenario only exists where payments are simulated.");
+    }
 }
 
 public sealed class HttpProviderClient : IProviderClient

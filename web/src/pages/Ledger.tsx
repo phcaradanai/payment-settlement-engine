@@ -55,7 +55,9 @@ export function LedgerPage({ account }: { account?: string }) {
 
 /** Every account on the side it really stands on. A merchant who owes us money moves to the left. */
 function Balances({ accounts, most }: { accounts: Account[]; most?: number }) {
-  const side = (sign: 1 | -1) => accounts.filter(a => { const n = a.debit_minor - a.credit_minor; return n === 0 ? (a.normal_side === 'D') === (sign === 1) : Math.sign(n) === sign; })
+  // Most merchants never owe anything, and we rarely put in money of our own. An empty line for each would hide the rest.
+  const seldom = (a: Account) => (a.type === 'MERCHANT_RECEIVABLE' || a.type === 'PLATFORM_FUNDS') && a.debit_minor === a.credit_minor;
+  const side = (sign: 1 | -1) => accounts.filter(a => !seldom(a)).filter(a => { const n = a.debit_minor - a.credit_minor; return n === 0 ? (a.normal_side === 'D') === (sign === 1) : Math.sign(n) === sign; })
     .map(a => ({ key: a.id, amount: Math.abs(a.debit_minor - a.credit_minor), onPoint: (over: boolean) => setStage({ point: over ? keyOf(a) : '' }), label: <Link to={`/ledger/${a.id}`}>{sign === 1 && a.merchant_name ? `Owed by ${a.merchant_name}` : accountName(a.code, a.merchant_name)}</Link> }));
   useEffect(() => () => setStage({ point: '' }), []);
   return (

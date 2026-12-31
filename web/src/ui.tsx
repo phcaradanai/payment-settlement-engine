@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ApiError, type Role, type Session } from './api';
+import { ApiError, type Role, type Session, type Site } from './api';
 import { icons } from './icons';
 import { setStage } from './stage';
 
@@ -41,6 +41,8 @@ export function Link({ to, children, className, current, describedBy }: { to: st
 }
 
 export const SessionContext = createContext<Session>(null!);
+export const SiteContext = createContext<Site>({ single_sign_on: null, staff_keys: true, sandbox: true });
+export const useSite = () => useContext(SiteContext);
 export const useRole = (...roles: Role[]) => roles.includes(useContext(SessionContext).role);
 
 // ---- Data ----
@@ -103,7 +105,7 @@ export const when = (iso: string) => { const d = new Date(iso); return d.toDateS
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB');
 export const short = (id: string) => id.slice(-8);
 export const words = (code: string) => { const s = code.replaceAll('_', ' ').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
-export const accountName = (code: string, merchant: string | null) => (merchant ? `Payable to ${merchant}` : ({ provider_clearing: 'Provider clearing', bank_clearing: 'Bank clearing', fee_revenue: 'Fee revenue' } as Record<string, string>)[code.split(':')[0]!] ?? code);
+export const accountName = (code: string, merchant: string | null) => (merchant ? `${code.startsWith('merchant_receivable') ? 'Owed by' : 'Payable to'} ${merchant}` : ({ provider_clearing: 'Provider clearing', bank_clearing: 'Bank clearing', fee_revenue: 'Fee revenue', platform_funds: 'Our own money' } as Record<string, string>)[code.split(':')[0]!] ?? code);
 
 const tones: Record<string, string> = {
   CAPTURED: 'done', PAID: 'done', SUCCEEDED: 'done', DELIVERED: 'done', PROCESSED: 'done', MATCHED: 'done', POSTED: 'done', RESOLVED: 'done', OK: 'done',
@@ -153,7 +155,7 @@ export const Say = ({ title, children, action }: { title: string; children?: Rea
 );
 /** What the panels leave free. The town turns so that what matters lies here. */
 export const View = ({ children }: { children?: ReactNode }) => (
-  <div className="view"><div className="open" data-view aria-hidden="true" />{children}<p className="synthetic">Simulated data. No real money.</p></div>
+  <div className="view"><div className="open" data-view aria-hidden="true" />{children}{useSite().sandbox && <p className="synthetic">Simulated data. No real money.</p>}</div>
 );
 /** The top of something that was opened: its name, and the way back. */
 export const Top = ({ id, name, to, back }: { id: string; name: ReactNode; to: string; back: string }) => (

@@ -10,6 +10,13 @@ namespace Pse.Composition;
 
 public static class PseServices
 {
+    /// <summary>
+    /// Secrets as files, one per setting, named like the environment variable: Provider__ApiKey. That is how Docker, Kubernetes and most vaults
+    /// hand them over. Unlike environment variables, they do not show up in process lists, crash reports and child processes.
+    /// </summary>
+    public static IConfigurationBuilder AddPseSecrets(this IConfigurationBuilder config) =>
+        Environment.GetEnvironmentVariable("PSE_SECRETS_DIR") is { Length: > 0 } folder ? config.AddKeyPerFile(folder, optional: false) : config;
+
     /// <summary>The one place the modules are wired together, shared by Api, Worker and Tools.</summary>
     public static IServiceCollection AddPseCore(this IServiceCollection services, IConfiguration config)
     {
@@ -38,7 +45,9 @@ public static class PseServices
         services.AddSingleton<IRefundGuard>(s => s.GetRequiredService<SettlementService>());
         services.AddSingleton<PaymentService>();
         services.AddSingleton<WebhookInbox>();
+        services.AddSingleton(Options<AccessOptions>("Access"));
         services.AddSingleton<AccessService>();
+        services.AddSingleton<StaffSessions>();
         services.AddSingleton(Options<ReconciliationOptions>("Reconciliation"));
         services.AddSingleton<ReconciliationService>();
         services.AddSingleton<ICorrectionRules, CorrectionRules>();

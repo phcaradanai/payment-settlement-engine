@@ -15,10 +15,32 @@ public static class Signatures
     public const string Header = "Pse-Signature";
     public static readonly TimeSpan Tolerance = TimeSpan.FromMinutes(5);
 
-    public static string Sign(ReadOnlySpan<byte> body, string secret, DateTimeOffset now)
+    public static string Sign(ReadOnlySpan<byte> body, string secret, DateTimeOffset now) => Sign(body, now, secret);
+
+    /// <param name="secrets">One, or two while a secret is being replaced. The receiver accepts either.</param>
+    public static string Sign(ReadOnlySpan<byte> body, DateTimeOffset now, params ReadOnlySpan<string> secrets)
     {
         var t = now.ToUnixTimeSeconds();
-        return $"t={t},v1={Convert.ToHexStringLower(Mac(body, secret, t))}";
+        var header = $"t={t}";
+        foreach (var secret in secrets) header += $",v1={Convert.ToHexStringLower(Mac(body, secret, t))}";
+        return header;
+    }
+
+    /// <summary>
+    /// The webhook-signature header of the Standard Webhooks specification, so that merchants can verify with a library instead of code of their own.
+    /// The key is what follows "whsec_", read as base64.
+    /// </summary>
+    public static string SignStandard(string messageId, ReadOnlySpan<byte> body, DateTimeOffset now, params ReadOnlySpan<string> secrets)
+    {
+        var header = "";
+        foreach (var secret in secrets)
+        {
+            using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, Convert.FromBase64String(secret["whsec_".Length..]));
+            hmac.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{messageId}.{now.ToUnixTimeSeconds()}.")));
+            hmac.AppendData(body);
+            header += $"{(header.Length > 0 ? " " : "")}v1,{Convert.ToBase64String(hmac.GetHashAndReset())}";
+        }
+        return header;
     }
 
     /// <param name="secrets">Current secret first, then the previous one while a rotation is in progress.</param>

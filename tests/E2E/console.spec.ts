@@ -119,12 +119,14 @@ test('a confirmed payment is settled by two people; a statement with mistakes be
   await expect(page.getByText('The payout is confirmed and booked.')).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
 
-  // The shop sees that its money has come, and is not offered a refund that would be refused.
+  // The shop sees that its money has come. It can still refund, and is told where that money will come from.
   await signIn(page, 'Mango Stall');
   await page.getByRole('link', { name: order }).click();
   await expect(detail(page).getByText(/^Paid out on/)).toBeVisible();
-  await expect(detail(page).getByText('It can no longer be refunded here')).toBeVisible();
-  await expect(detail(page).getByRole('button', { name: 'Refund' })).toHaveCount(0);
+  await expect(detail(page).getByText('A refund is taken from your next payout.')).toBeVisible();
+  await page.getByLabel('Refund amount in baht').fill('100');
+  await detail(page).getByRole('button', { name: 'Refund', exact: true }).click();
+  await expect(detail(page).getByText('97.00 was refunded after that and is taken from a later payout.')).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
 
   await capture(page, 'Noodle Bar', 3); // the first planted mistake leaves a line out, so one would give an empty file
@@ -220,13 +222,98 @@ test('revoking a key asks for a reason first', async ({ page }) => {
   await signIn(page, 'Olivia');
   await page.getByRole('link', { name: 'Operations' }).click();
   await expect(page.getByText('Each number leads to what is behind it.').or(page.getByText('Nothing needs you right now.'))).toBeVisible();
-  await page.getByRole('link', { name: 'Keys' }).click();
+  await page.getByRole('link', { name: 'Merchants' }).click();
   await page.getByRole('combobox', { name: /^Merchant/ }).selectOption({ label: 'Quiet Bookshop' });
   // Rotation and revocation themselves are tested in tests/Integration. Here they would retire the demo sign-in.
   await expect(page.getByRole('button', { name: 'Issue new key' })).toBeEnabled();
   await page.getByRole('region', { name: 'API keys' }).getByRole('button', { name: 'Revoke now' }).first().click();
   await expect(page.getByLabel(/Reason/)).toBeFocused();
   await page.getByRole('button', { name: 'Keep as is' }).click();
+});
+
+test('an approver decides how much a merchant may owe, and an operator only reads it', async ({ page }) => {
+  const at = async (name: string) => {
+    await signIn(page, name);
+    await page.getByRole('link', { name: 'Operations' }).click();
+    await page.getByRole('link', { name: 'Merchants' }).click();
+    await page.getByRole('combobox', { name: /^Merchant/ }).selectOption({ label: 'Noodle Bar' });
+  };
+  await at('Anan');
+  await page.getByLabel('Limit in baht').fill('4,321.50');
+  await page.getByRole('textbox', { name: 'Reason' }).fill('Agreed for the new year');
+  await page.getByRole('button', { name: 'Change the limit' }).click();
+  await expect(page.getByText('The new limit applies from now on.')).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: '4,321.50' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await at('Olivia');
+  await expect(page.getByRole('definition').filter({ hasText: '4,321.50' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change the limit' })).toHaveCount(0);
+});
+
+test('a merchant sends a test to their server and sees the answer', async ({ page }) => {
+  await signIn(page, 'Mango Stall');
+  await page.getByRole('link', { name: 'Notifications' }).click();
+  await expect(page.getByLabel('Address')).not.toHaveValue('');
+  await expect(page.getByText(/^whsec_/)).toHaveCount(0); // not on the screen until someone asks for it
+  await page.getByRole('button', { name: 'Show the secret' }).click();
+  await expect(page.getByText(/^whsec_/)).toBeVisible();
+  await page.getByRole('button', { name: 'Send a test' }).click();
+  const test = list(page, 'Notifications').getByRole('listitem').filter({ hasText: 'Webhook test' }).first();
+  await expect(test).toContainText('you answered 200', { timeout: 15_000 });
+  await page.getByLabel('Address').fill('https://somewhere-else.example/hook');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.note.bad')).toBeVisible(); // this installation only allows its own receivers
+});
+
+test('with a company account nobody handles a key, and a refusal says what to do', async ({ page }) => {
+  // The real sign-in, with a second factor, is checked by production-drill. This is about what the console makes of its answers.
+  let open = false;
+  const keys: (string | undefined)[] = [];
+  await page.route('**/v1/session/options', r => r.fulfill({ json: { single_sign_on: 'Pse staff account', staff_keys: false, sandbox: false } }));
+  await page.route('**/v1/sandbox/personas', r => r.fulfill({ status: 404, json: {} }));
+  await page.route('**/v1/me', r => { keys.push(r.request().headers()['authorization']); return open ? r.fulfill({ json: { name: 'olivia', role: 'operator', merchant_id: null } }) : r.fulfill({ status: 401, json: {} }); });
+  const people: { name: string; token: string }[] = await (await page.request.get('/v1/sandbox/personas')).json();
+  await page.route('**/v1/admin/**', r => r.continue({ headers: { ...r.request().headers(), authorization: `Bearer ${people.find(p => p.name === 'Olivia')!.token}` } }));
+  await page.route('**/v1/session/start?*', r => r.fulfill({ status: 200, contentType: 'text/html', body: 'the company' }));
+  await page.goto('/settlement?sign_in=several_roles');
+  await expect(page.getByRole('alert')).toContainText('more than one role');
+  await expect(page.getByText('Simulated data')).toHaveCount(0);
+  await expect(page.getByLabel('Merchants: paste your API key')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in with Pse staff account' }).click();
+  await expect(page).toHaveURL(/\/v1\/session\/start\?returnTo=%2Fsettlement$/);
+  open = true;
+  await page.goto('/settlement');
+  await expect(page.locator('.who')).toContainText('oliviaOperator');
+  await expect(page.getByRole('heading', { name: 'Prepare a settlement' })).toBeVisible();
+  await expect(page.getByLabel('The simulated bank should')).toHaveCount(0);
+  expect(keys.every(k => k === undefined), 'no key is sent').toBe(true);
+  // Signing out is only believed once the server says so.
+  await page.route('**/v1/session/end', r => r.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"code":"temporarily_unavailable","detail":"The database did not answer."}' }));
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'You are still signed in' })).toBeVisible();
+  problems.set(page, problems.get(page)!.filter(p => !p.includes('503')));
+});
+
+test('a page that nobody touches says so, and an ended session explains itself', async ({ page }) => {
+  await signIn(page, 'Olivia');
+  const byPerson: boolean[] = [];
+  page.on('request', r => { if (r.url().endsWith('/v1/admin/ops/summary')) byPerson.push('pse-person' in r.headers()); });
+  await expect.poll(() => byPerson.length, { timeout: 15_000 }).toBeGreaterThan(1);
+  expect(byPerson.slice(1), 'news that the page asked for by itself').not.toContain(true);
+  const before = byPerson.length;
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  let told = false;
+  page.on('request', r => { told ||= 'pse-person' in r.headers(); });
+  await expect.poll(() => told || byPerson.slice(before).includes(true), { timeout: 15_000 }).toBe(true);
+
+  // The same page with a company account, whose session has run out.
+  await page.evaluate(() => sessionStorage.setItem('pse-session', JSON.stringify({ name: 'olivia', role: 'operator', token: null })));
+  await page.route('**/v1/session/options', r => r.fulfill({ json: { single_sign_on: 'Pse staff account', staff_keys: false, sandbox: false } }));
+  await page.goto('/reconciliation');
+  await expect(page.getByText('You were signed out because nothing happened here for a while')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with Pse staff account' })).toBeVisible();
+  await expect(page).toHaveURL(/\/reconciliation$/);
 });
 
 test('a wrong key is refused in plain words', async ({ page }) => {
@@ -332,9 +419,10 @@ test('the books can be put back to any journal, and both sides are equal at each
     await expect(page.getByText('The accounts are shown as they stood then')).toBeVisible();
     const { held, owed } = await signs();
     expect(held, `journal ${at} of ${last}`).toBe(owed);
-    // The page says the same in words and numbers.
+    // The page says the same in words and numbers. Only a shop that owes us something has two accounts there and one pile here.
     await expect(page.getByRole('region', { name: 'Accounts' }).getByText(/^after journal \d+$/)).toBeVisible();
-    expect(await listed(page), `accounts at journal ${at}`).toEqual({ held, owed });
+    const both = await owedBothWays(page);
+    expect(await listed(page), `accounts at journal ${at}`).toEqual({ held: held + both, owed: owed + both });
     expect(held).toBeGreaterThan(0);
   }
   await slider.fill('0');
@@ -352,6 +440,13 @@ async function listed(page: Page) {
   await expect(accounts.locator('.amount').first()).toBeVisible();
   const sum = (side: string) => accounts.locator(`.side.${side} .amount`).evaluateAll(all => all.reduce((n, e) => n + Math.round(Number(e.textContent!.replaceAll(',', '')) * 100), 0));
   return { held: await sum('left'), owed: await sum('right') };
+}
+
+/** What merchants owe us and we owe the same merchants, in satang. */
+async function owedBothWays(page: Page) {
+  const lines = (side: string) => page.getByRole('region', { name: 'Accounts' }).locator(`.side.${side} li`).evaluateAll(all => all.map(e => [e.querySelector('.what')!.textContent!, Math.round(Number(e.querySelector('.amount')?.textContent!.replaceAll(',', '') ?? 0) * 100)] as const));
+  const [held, owed] = [await lines('left'), await lines('right')];
+  return held.reduce((n, [name, debt]) => n + Math.min(debt, (name.startsWith('Owed by ') && owed.find(([to]) => to === name.replace('Owed by', 'Payable to'))?.[1]) || 0), 0);
 }
 
 test('nothing on the page needs the town: without a graphics card the work goes on', async ({ page }) => {

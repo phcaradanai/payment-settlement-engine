@@ -27,7 +27,7 @@ public abstract class LedgerTestBase : IAsyncLifetime
             {
                 var merchant = Guid.CreateVersion7();
                 await c.ExecuteAsync("insert into pay.merchant (id, name, fee_bps) values (@merchant, 'test', 300)", new { merchant });
-                ids.Add(await LedgerService.OpenMerchantAccountAsync(c, merchant));
+                ids.Add(await LedgerService.OpenMerchantAccountsAsync(c, merchant));
             }
             return ids.ToArray();
         });

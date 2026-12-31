@@ -9,7 +9,10 @@ namespace Pse.Api;
 public sealed record Payout(Guid BatchId, string Status, long NetMinor, DateTime? CompletedAt);
 public sealed record PaymentDetail(Intent Payment, IReadOnlyList<Refund> Refunds, IReadOnlyList<Attempt> Attempts, Payout? Payout);
 public sealed record Page<T>(IReadOnlyList<T> Items, Guid? NextBefore);
-public sealed record WebhookSettings(string? Url, string Secret, int SecretVersion);
+/// <param name="PreviousSecret">Set while a secret is being replaced: notifications are signed with both until then.</param>
+public sealed record WebhookSettings(string? Url, string Secret, int SecretVersion, string? PreviousSecret, DateTime? PreviousUntil);
+public sealed record WebhookTest(Guid EventId);
+public sealed record MerchantDelivery(Guid EventId, string EventType, string Status, int Tries, int? LastStatus, string? LastError, DateTime CreatedAt, DateTime? DeliveredAt);
 public sealed record WebhookUrlRequest(string? Url);
 public sealed record RotateRequest(int? OverlapMinutes = null);
 public sealed record Caller(string Name, string Role, Guid? MerchantId);
@@ -19,7 +22,11 @@ public static class MerchantEndpoints
     public static void Map(WebApplication app)
     {
         var payments = app.MapGroup("/v1/payment-intents").WithTags("Payments").Roles(Roles.Merchant);
-        payments.MapPost("/", (CreateIntentRequest body, [FromHeader(Name = "Idempotency-Key")] string? key, HttpContext h, PaymentService s) => Send(h, s.CreateAsync(h.Actor(), Key(key), body)))
+        payments.MapPost("/", (CreateIntentRequest body, [FromHeader(Name = "Idempotency-Key")] string? key, HttpContext h, PaymentService s, ProviderOptions provider) =>
+            {
+                provider.RequireSandboxFor(body.SandboxScenario);
+                return Send(h, s.CreateAsync(h.Actor(), Key(key), body));
+            })
             .Produces<Intent>(201).ProducesProblem(409).ProducesProblem(422).WithSummary("Create a payment intent");
         payments.MapPost("/{id:guid}/authorize", (Guid id, [FromHeader(Name = "Idempotency-Key")] string? key, HttpContext h, PaymentService s) => Send(h, s.AuthorizeAsync(h.Actor(), id, Key(key))))
             .Produces<Intent>().Produces<Intent>(202).ProducesProblem(409).WithSummary("Reserve the amount at the provider").WithDescription("202 means the outcome is not known yet. Poll the payment or repeat the request with the same key.");
@@ -47,20 +54,30 @@ public static class MerchantEndpoints
             .WithTags("Access").WithSummary("Read who an API key belongs to and what it may do");
 
         var self = app.MapGroup("/v1/merchant").WithTags("Merchant").Roles(Roles.Merchant);
-        self.MapGet("/webhook", async (HttpContext h, Db db, NotificationOptions options, CancellationToken ct) =>
+        self.MapGet("/webhook", (HttpContext h, Db db, NotificationOptions options, CancellationToken ct) => SettingsAsync(h, db, options, ct)).WithSummary("Read the notification URL and signing secret");
+        self.MapPost("/webhook/secret/rotate", async (RotateRequest? body, HttpContext h, AccessService access, Db db, NotificationOptions options, CancellationToken ct) =>
         {
-            var id = h.Actor().MerchantId!.Value;
-            var row = await db.SingleOrDefaultAsync<(string? Url, int Version)>("select webhook_url, webhook_secret_version from pay.merchant where id = @id", new { id }, ct);
-            return new WebhookSettings(row.Url, Signatures.DeriveMerchantSecret(options.MasterSecret, id, row.Version), row.Version);
-        }).WithSummary("Read the notification URL and signing secret");
+            await access.RotateWebhookSecretAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body, 1440));
+            return await SettingsAsync(h, db, options, ct);
+        }).ProducesProblem(422).WithSummary("Replace the signing secret").WithDescription("Until the overlap is over (a day, unless overlap_minutes says otherwise), every notification is signed with both secrets.");
+        self.MapPost("/webhook/test", async (HttpContext h, Db db) =>
+        {
+            var test = new WebhookTest(Guid.CreateVersion7());
+            if (await db.SingleOrDefaultAsync<int>("select count(*)::int from ops.notification_delivery where merchant_id = @MerchantId and event_type = 'webhook.test' and created_at > clock_timestamp() - interval '1 minute'", new { h.Actor().MerchantId }) >= 10)
+                throw new DomainException(429, "too_many_tests", "That is ten tests within a minute. Look at the results of those first.");
+            var queued = await db.ExecuteAsync("""
+                insert into ops.notification_delivery (id, event_id, merchant_id, event_type, payload, status)
+                select gen_random_uuid(), @EventId, id, 'webhook.test', '{"message":"This is a test. Nothing happened."}', 'PENDING' from pay.merchant where id = @MerchantId and webhook_url is not null
+                """, new { test.EventId, h.Actor().MerchantId });
+            return queued == 1 ? Results.Json(test, statusCode: 202) : throw DomainException.Conflict("no_webhook_url", "Set a notification URL first.");
+        }).Produces<WebhookTest>(202).ProducesProblem(409).ProducesProblem(429).WithSummary("Send a test notification").WithDescription("At most ten a minute.");
+        self.MapGet("/webhook/deliveries", (int? limit, HttpContext h, Db db, CancellationToken ct) => db.QueryAsync<MerchantDelivery>("""
+            select event_id, event_type, status, tries, last_status, last_error, created_at, delivered_at from ops.notification_delivery where merchant_id = @MerchantId order by created_at desc limit @Size
+            """, new { h.Actor().MerchantId, Size = Math.Clamp(limit ?? 50, 1, 500) }, ct)).WithSummary("List recent notifications and what your receiver answered");
         self.MapPut("/webhook", async (WebhookUrlRequest body, HttpContext h, AccessService access) => { await access.SetWebhookUrlAsync(h.Actor(), h.Actor().MerchantId!.Value, body.Url); return Results.NoContent(); })
-            .WithSummary("Change the notification URL (allowlisted hosts only)");
+            .ProducesProblem(422).WithSummary("Change the notification URL").WithDescription("Which addresses are allowed depends on the installation: a fixed list, or any https address on the public internet.");
         self.MapPost("/api-keys/rotate", async (RotateRequest? body, HttpContext h, AccessService access) =>
-        {
-            var overlap = body?.OverlapMinutes ?? 60;
-            if (overlap is < 0 or > 10_080) throw DomainException.Invalid("invalid_overlap", "overlap_minutes must be from 0 to 10080.");
-            return await access.RotateKeyAsync(h.Actor(), h.Actor().MerchantId!.Value, TimeSpan.FromMinutes(overlap));
-        }).WithSummary("Issue a new API key and let the old ones expire").WithDescription("The new token is shown once.");
+            await access.RotateKeyAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body, 60))).WithSummary("Issue a new API key and let the old ones expire").WithDescription("The new token is shown once.");
 
         app.MapPost("/v1/webhooks/mock", async (HttpRequest request, WebhookInbox inbox) =>
         {
@@ -77,6 +94,17 @@ public static class MerchantEndpoints
             return Results.Ok(new { received = true, duplicate = result == IntakeResult.Duplicate });
         }).Open().WithTags("Webhooks").Produces(200).ProducesProblem(401).ProducesProblem(409).ProducesProblem(422)
           .WithSummary("Receive a provider event").WithDescription("Signed with HMAC-SHA256 over the raw body in the Pse-Signature header. Acknowledged once stored.");
+    }
+
+    private static TimeSpan Overlap(RotateRequest? body, int standard) => (body?.OverlapMinutes ?? standard) is >= 0 and <= 10_080 and var minutes ? TimeSpan.FromMinutes(minutes)
+        : throw DomainException.Invalid("invalid_overlap", "overlap_minutes must be from 0 to 10080.");
+
+    private static async Task<WebhookSettings> SettingsAsync(HttpContext h, Db db, NotificationOptions options, CancellationToken ct)
+    {
+        var id = h.Actor().MerchantId!.Value;
+        var (url, version, until) = await db.SingleOrDefaultAsync<(string?, int, DateTime?)>("select webhook_url, webhook_secret_version, webhook_previous_until from pay.merchant where id = @id", new { id }, ct);
+        var secrets = options.SecretsOf(id, version, until);
+        return new WebhookSettings(url, secrets[0], version, secrets.ElementAtOrDefault(1), secrets.Length > 1 ? until : null);
     }
 
     public static async Task<PaymentDetail?> ReadAsync(Db db, Guid id, CancellationToken ct)

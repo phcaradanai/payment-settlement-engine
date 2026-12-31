@@ -1,4 +1,5 @@
 using Confluent.Kafka;
+using Confluent.Kafka.Admin;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pse.Payments;
 using Pse.Shared;
@@ -24,14 +25,14 @@ public sealed class BacklogTests : IAsyncLifetime
     public async Task Captures_that_cannot_be_booked_do_not_hold_back_the_others(string route)
     {
         var scenario = "capture:timeout" + (route == "recovery" ? ",capture:no_webhook" : "");
-        async Task<Guid[]> PendingAsync(ApiUser user, int count)
-        {
-            var ids = await Task.WhenAll(Enumerable.Range(0, count).Select(_ => user.AuthorizedAsync(10_000, scenario)));
-            foreach (var r in await Task.WhenAll(ids.Select(id => user.Post($"/v1/payment-intents/{id}/capture")))) r.Expect(202);
-            return ids;
-        }
-        var blocked = await PendingAsync(system.Merchant, Blocked);
-        var healthy = await PendingAsync(system.OtherMerchant, Healthy);
+        T Get<T>() => (T)system.Api.Services.GetService(typeof(T))!;
+        Task<Guid[]> AuthorizedAsync(ApiUser user, int count) => Task.WhenAll(Enumerable.Range(0, count).Select(_ => user.AuthorizedAsync(10_000, scenario)));
+        async Task CaptureAsync(ApiUser user, Guid[] ids) { foreach (var r in await Task.WhenAll(ids.Select(id => user.Post($"/v1/payment-intents/{id}/capture")))) r.Expect(202); }
+        var authorized = Task.WhenAll(AuthorizedAsync(system.Merchant, Blocked), AuthorizedAsync(system.OtherMerchant, Healthy));
+        // No worker runs here, so on a busy machine somebody has to look up the authorizations that took too long.
+        while (!authorized.IsCompleted) { await Get<AttemptEngine>().RecoverAsync(50, default); await Task.Delay(50); }
+        var (blocked, healthy) = ((await authorized)[0], (await authorized)[1]);
+        await Task.WhenAll(CaptureAsync(system.Merchant, blocked), CaptureAsync(system.OtherMerchant, healthy));
         if (route == "webhooks")
             await PseSystem.WaitAsync("the capture webhooks", async () => await system.ScalarAsync("select count(*) from pay.webhook_event where payload ->> 'kind' = 'CAPTURE'") == Blocked + Healthy);
 
@@ -42,7 +43,6 @@ public sealed class BacklogTests : IAsyncLifetime
                 update pay.webhook_event e set next_try_at = now() - case when a.merchant_id = @MerchantId then interval '2 hours' else interval '1 hour' end
                 from pay.attempt a where a.external_id = e.payload ->> 'external_id' and e.status = 'RECEIVED'
                 """, new { system.MerchantId });
-            T Get<T>() => (T)system.Api.Services.GetService(typeof(T))!;
             if (route == "recovery") await Get<AttemptEngine>().RecoverAsync(50, default);
             else await Get<WebhookInbox>().ProcessAsync(100, default);
         }
@@ -79,6 +79,35 @@ public sealed class KafkaConsumerTests : IAsyncLifetime
     private TestDatabase db = null!;
     public async Task InitializeAsync() => db = await TestDatabase.CreateAsync();
     public async Task DisposeAsync() => await db.DisposeAsync();
+
+    /// <summary>In a company somebody else looks after the brokers. Our user may write to its topic and nothing more.</summary>
+    [Fact]
+    public async Task A_user_that_may_not_create_topics_publishes_to_one_that_exists()
+    {
+        var topic = $"given-{Guid.NewGuid():N}";
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = Broker }).Build();
+        // A right that somebody has been given is taken from everybody else. Here that is the right to create, and the test keeps what the broker itself needs.
+        var cluster = new ResourcePattern { Type = ResourceType.Broker, Name = "kafka-cluster", ResourcePatternType = ResourcePatternType.Literal };
+        AclBinding Allow(ResourcePattern what, string who, AclOperation operation) => new() { Pattern = what, Entry = new AccessControlEntry { Principal = who, Host = "*", Operation = operation, PermissionType = AclPermissionType.Allow } };
+        var given = new ResourcePattern { Type = ResourceType.Topic, Name = topic, ResourcePatternType = ResourcePatternType.Literal };
+        List<AclBinding> rights =
+        [
+            .. new[] { AclOperation.ClusterAction, AclOperation.Alter, AclOperation.Describe, AclOperation.AlterConfigs, AclOperation.DescribeConfigs }.Select(o => Allow(cluster, "User:ANONYMOUS", o)),
+            Allow(given, "User:ANONYMOUS", AclOperation.Write), Allow(given, "User:ANONYMOUS", AclOperation.Describe), Allow(cluster, "User:somebody-else", AclOperation.Create),
+        ];
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        await admin.CreateAclsAsync(rights);
+        try
+        {
+            var refused = await Assert.ThrowsAsync<CreateTopicsException>(() => admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]));
+            Assert.Equal(ErrorCode.TopicAuthorizationFailed, Assert.Single(refused.Results).Error.Code);
+
+            var e = new OutboxEvent { EventId = Guid.CreateVersion7(), EventType = "payment.captured", MerchantId = Guid.CreateVersion7(), AggregateId = Guid.CreateVersion7(), Payload = "{}" };
+            using var bus = new KafkaBus(new WorkerOptions { Brokers = Broker, Topic = topic }, NullLogger<KafkaBus>.Instance);
+            Assert.Equal([e.EventId], await bus.PublishAsync([e], default));
+        }
+        finally { await admin.DeleteAclsAsync(rights.Select(r => new AclBindingFilter { PatternFilter = r.Pattern.ToFilter(), EntryFilter = r.Entry.ToFilter() })); }
+    }
 
     [Fact]
     public async Task Events_that_could_not_be_stored_are_read_again_and_none_is_skipped()

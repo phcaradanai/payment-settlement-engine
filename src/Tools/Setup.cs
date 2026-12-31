@@ -16,18 +16,30 @@ public static class Setup
         ["Quiet Bookshop"] = ("01900000-0000-7000-8000-00000000a003", 275, "/sink/bookshop?fail=1"),
     };
 
+    /// <summary>What a demo merchant may owe us: 5,000 baht.</summary>
+    private const long DemoLimit = 500_000;
+
+    public static async Task<int> MigrateAsync(Lab lab)
+    {
+        Console.WriteLine($"Migrations applied: {await Migrator.MigrateAsync(lab.Need("Tools:OwnerConnection"), lab.Need("Tools:AppPassword"))}");
+        return 0;
+    }
+
     public static async Task<int> RunAsync(Lab lab)
     {
+        await MigrateAsync(lab);
         var owner = lab.Need("Tools:OwnerConnection");
-        var applied = await Migrator.MigrateAsync(owner, lab.Need("Tools:AppPassword"));
-        Console.WriteLine($"Migrations applied: {applied}");
-
         await using var db = Db.Create(lab.Need("Database:ConnectionString"));
         var sink = new Uri(lab.Need("Provider:BaseUrl"));
-        var access = new AccessService(db, new NotificationOptions { AllowedHosts = [$"{sink.Host}:{sink.Port}"] });
+        var access = new AccessService(db, new NotificationOptions { AllowedHosts = [$"{sink.Host}:{sink.Port}"] }, new AccessOptions());
         foreach (var (name, m) in Merchants)
             if (await db.SingleOrDefaultAsync<Guid?>("select id from pay.merchant where id = @Id", new { Id = Guid.Parse(m.Id) }) is null)
-                await access.CreateMerchantAsync(Actor.System, name, m.FeeBps, new Uri(sink, m.Hook).ToString(), Guid.Parse(m.Id));
+                await access.CreateMerchantAsync(Actor.System, name, m.FeeBps, new Uri(sink, m.Hook).ToString(), Guid.Parse(m.Id), DemoLimit);
+        // Installations from before ADR 0008 have no limit yet. One that a person has set stays.
+        await db.ExecuteAsync("""
+            update pay.merchant m set receivable_limit_minor = @DemoLimit where id = any(@Ids) and receivable_limit_minor = 0
+              and not exists (select 1 from ops.audit a where a.resource = 'merchant:' || m.id and a.action = 'merchant.receivable_limit')
+            """, new { DemoLimit, Ids = Merchants.Values.Select(m => Guid.Parse(m.Id)).ToArray() });
 
         // Demo sign-ins come from the environment. Re-running with new values replaces the old keys. This needs the owner role: the application cannot rewrite key hashes.
         await using var c = new NpgsqlConnection(owner);

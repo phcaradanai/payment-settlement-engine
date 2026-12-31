@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { get, post, type ApiKey, type Attempt, type AuditEntry, type Delivery, type LedgerStatus, type Merchant, type WebhookEvent } from '../api';
+import { call, get, post, type ApiKey, type Attempt, type AuditEntry, type Delivery, type LedgerStatus, type Merchant, type StaffMember, type WebhookEvent } from '../api';
 import { useShared } from '../shared';
 import { useFocus } from '../stage';
-import { Choice, Empty, Link, Load, ReasonForm, Say, Status, Table, View, clock, money, short, time, useAction, useFilter, useLive, useLocation, useMore, useRole, words } from '../ui';
+import { Choice, Empty, Link, Load, ReasonForm, Say, Status, Table, View, clock, money, parseMoney, short, time, useAction, useFilter, useLive, useLocation, useMore, useRole, useSite, words } from '../ui';
 
 const age = (s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 
@@ -11,6 +11,7 @@ const rejected = 'CONFLICT,UNMATCHED';
 export function OperationsPage() {
   const operator = useRole('operator');
   const { summary } = useShared();
+  const site = useSite();
   useFocus();
   const attempts = useLive(() => get<Attempt[]>('/v1/admin/ops/attempts'), [], 2000);
   const [sent, setSent] = useFilter('notifications');
@@ -29,9 +30,11 @@ export function OperationsPage() {
     ['Provider calls without an answer', s.unresolved_attempts, s.unresolved_attempts ? `oldest ${age(s.oldest_unresolved_seconds)}` : '', '/operations#unresolved'], ['Calls stuck for too long', s.stuck_attempts, '', '/operations#unresolved'],
     ['Settlements waiting for approval', s.settlements_awaiting_approval, '', '/settlement'], ['Payouts not confirmed', s.settlements_unresolved, '', '/settlement'], ['Open reconciliation cases', s.open_cases, '', '/reconciliation'],
     ['Events waiting for the broker', s.outbox_backlog, s.outbox_backlog ? `oldest ${age(s.outbox_oldest_seconds)}` : '', ''], ['Provider events that contradict us', s.webhooks_rejected, '', `/operations?events=${rejected}#events`], ['Notifications that gave up', s.deliveries_dead, '', '/operations?notifications=DEAD#notifications'],
+    // Rare, so they only take up room when there is something to say.
+    ...[['Payouts waiting for money in the bank', s.settlements_unfunded, '', '/settlement'], ['Backup is not receiving', s.backup_receiving === false ? 1 : 0, '', '']].filter(([, n]) => n) as [string, number, string, string][],
   ] : [];
   const some = attention.filter(([, n]) => n > 0).length;
-  const parts: [string, string][] = [['unresolved', 'Calls'], ['notifications', 'Notifications'], ['events', 'Events'], ['keys', 'Keys'], ['checks', 'Checks'], ['audit', 'Audit trail']];
+  const parts: [string, string][] = [['unresolved', 'Calls'], ['notifications', 'Notifications'], ['events', 'Events'], ['merchants', 'Merchants'], ...(site.single_sign_on ? [['staff', 'Staff'] as [string, string]] : []), ['checks', 'Checks'], ['audit', 'Audit trail']];
   // One subject at a time. The address names it, so a number above leads straight to its rows.
   const { hash, query } = useLocation(), open = parts.some(([to]) => to === hash) ? hash : 'unresolved';
   const filters = query.toString();
@@ -74,7 +77,8 @@ export function OperationsPage() {
           </Table>)}
           {(events.data?.length ?? 0) > 30 && <p className="caption">The newest 30 are shown.</p>}</Load>
       </section>}
-      {open === 'keys' && <Keys />}
+      {open === 'merchants' && <Merchants />}
+      {open === 'staff' && <StaffList />}
       {open === 'checks' && <section aria-labelledby="checks">
         <div className="title"><h2 id="checks">Ledger checks</h2><button className="plain" disabled={check.busy} onClick={() => void check.run(async () => { await get('/v1/admin/ledger/verify'); await checks.refresh(); return 'Checked again.'; })}>Check again now</button></div>
         {check.note}
@@ -96,19 +100,76 @@ export function OperationsPage() {
   );
 }
 
-function Keys() {
+/** Everyone who signed in with a company account. Their role is given there; here they can only be locked out, at once. */
+function StaffList() {
+  const approver = useRole('approver');
+  const staff = useLive(() => get<StaffMember[]>('/v1/admin/staff'), [], 5000);
+  const change = (s: StaffMember, what: 'disable' | 'enable') => async (reason: string) => { await post(`/v1/admin/staff/${s.id}/${what}`, { reason }); };
+  return (
+    <section aria-labelledby="staff">
+      <h2 id="staff">Staff</h2>
+      <p>Roles are given in the company's own directory. Locking someone out here ends their sessions at once.</p>
+      <Load state={staff}>{staff.data?.length === 0 ? <Empty>Nobody has signed in with a company account yet.</Empty> : (
+        <Table label="Staff" minor={[3]} head={['Name', 'Last signed in', ['Open sessions', 'num'], 'State', '']}>
+          {staff.data?.map(s => <tr key={s.id}><td>{s.name}</td><td>{time(s.last_sign_in_at)}</td><td className="num">{s.open_sessions}</td><td>{s.disabled_at ? `Locked out ${time(s.disabled_at)}` : 'Active'}</td>
+            <td>{approver && (s.disabled_at ? <ReasonForm label="Let in again" onDone={staff.refresh} action={change(s, 'enable')} /> : <ReasonForm label="Lock out" danger onDone={staff.refresh} action={change(s, 'disable')} />)}</td></tr>)}
+        </Table>)}</Load>
+    </section>
+  );
+}
+
+/** How much of our own money we put up when a merchant refunds something they have already been paid for. */
+function Debt({ m, onDone }: { m: Merchant; onDone: () => Promise<void> }) {
+  const approver = useRole('approver');
+  const [limit, setLimit] = useState((m.receivable_limit_minor / 100).toFixed(2));
+  const [reason, setReason] = useState('');
+  const { busy, run, note } = useAction();
+  const save = () => run(async () => {
+    const minor = /^\s*0+(\.0{1,2})?\s*$/.test(limit) ? 0 : parseMoney(limit);
+    if (minor === null) throw new Error('Enter an amount such as 500.00, or 0 for none.');
+    await call('PUT', `/v1/admin/merchants/${m.id}/receivable-limit`, { limit_minor: minor, reason });
+    setReason('');
+    await onDone();
+    return 'The new limit applies from now on.';
+  });
+  return (
+    <>
+      <dl className="facts">
+        <div><dt>We owe them</dt><dd>{money(m.payable_minor)}</dd></div>
+        <div><dt>They owe us</dt><dd>{money(m.receivable_minor)}</dd></div>
+        <div><dt>May owe us at most</dt><dd>{money(m.receivable_limit_minor)}</dd></div>
+      </dl>
+      <p className="caption">A refund of money that has been paid out comes from us first and is taken from the next payout. Beyond this limit such a refund is refused.</p>
+      {approver && (
+        <form className="fields uneven" onSubmit={e => { e.preventDefault(); void save(); }}>
+          <label>Limit in baht<input inputMode="decimal" required value={limit} onChange={e => setLimit(e.target.value)} /></label>
+          <label>Reason<input required minLength={5} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label>
+          <button className="half" disabled={busy}>Change the limit</button>
+        </form>
+      )}
+      {note}
+    </>
+  );
+}
+
+function Merchants() {
   const operator = useRole('operator');
   const [merchant, setMerchant] = useState('');
   const [issued, setIssued] = useState('');
   const merchants = useLive(() => get<Merchant[]>('/v1/admin/merchants'), [], 30_000);
   const keys = useLive(async () => (merchant ? get<ApiKey[]>(`/v1/admin/merchants/${merchant}/api-keys`) : []), [merchant], 5000);
   const { busy, run, note } = useAction();
+  const chosen = merchants.data?.find(m => m.id === merchant);
   const state = (k: ApiKey) => (k.revoked_at ? `Revoked ${time(k.revoked_at)}` : k.expires_at ? `${new Date(k.expires_at) < new Date() ? 'Expired' : 'Expires'} ${time(k.expires_at)}` : 'Active');
   return (
-    <section aria-labelledby="keys">
-      <h2 id="keys">API keys</h2>
+    <section aria-labelledby="merchants">
+      <h2 id="merchants">Merchants</h2>
       <div className="fields">
         <label>Merchant<select value={merchant} onChange={e => { setMerchant(e.target.value); setIssued(''); }}><option value="">Choose a merchant</option>{merchants.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      </div>
+      {chosen && <Debt key={chosen.id} m={chosen} onDone={merchants.refresh} />}
+      {merchant && <h3>API keys</h3>}
+      <div className="fields">
         {operator && merchant && <button className="half" disabled={busy} onClick={() => void run(async () => { setIssued((await post<{ token: string }>(`/v1/admin/merchants/${merchant}/api-keys`)).token); await keys.refresh(); return 'New key issued. The old ones stop working in an hour.'; })}>Issue new key</button>}
       </div>
       {issued && <p className="issued"><span>Copy it now, it is not shown again.</span><code>{issued}</code></p>}

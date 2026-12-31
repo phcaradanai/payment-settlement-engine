@@ -1,0 +1,65 @@
+apiVersion: v1
+kind: Service
+metadata: { name: api }
+spec:
+  selector: { app: api }
+  ports: [{ port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: { name: api }
+spec:
+  ingressClassName: example
+  tls: [{ hosts: [pay.example], secretName: pay-tls }]
+  rules:
+    - host: pay.example
+      http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: api, port: { number: 8080 } } } }] }
+---
+# Stateless: idempotency, locks, staff sessions and their keys all live in PostgreSQL. Only the rate limit counts per copy.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api }
+spec:
+  selector: { matchLabels: { app: api } } # How many is up to the autoscaler below.
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, fsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: api } } }
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: { matchLabels: { app: api } } }
+      containers:
+        - name: api
+          image: pse-api
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          envFrom: [{ configMapRef: { name: engine } }, { configMapRef: { name: api } }]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: secrets, mountPath: /secrets, readOnly: true }]
+          ports: [{ containerPort: 8080 }]
+          # The API answers only to its own name, also when the cluster asks how it is.
+          startupProbe: { httpGet: { path: /health/live, port: 8080, httpHeaders: [{ name: Host, value: pay.example }] }, periodSeconds: 2, failureThreshold: 30 }
+          readinessProbe: { httpGet: { path: /health/ready, port: 8080, httpHeaders: [{ name: Host, value: pay.example }] }, periodSeconds: 3 }
+          livenessProbe: { httpGet: { path: /health/live, port: 8080, httpHeaders: [{ name: Host, value: pay.example }] }, periodSeconds: 10 }
+          # Time for the load balancer to notice before connections are closed.
+          lifecycle: { preStop: { sleep: { seconds: 10 } } }
+          resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { memory: 768Mi } }
+      terminationGracePeriodSeconds: 45
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: secrets, projected: { defaultMode: 0440, sources: [{ secret: { name: pse-app } }, { secret: { name: pse-sso } }] } }
+---
+# Every copy brings its own database connections: copies of api and worker, times Maximum Pool Size, must stay below max_connections.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: api }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: api }
+spec: { minAvailable: 2, selector: { matchLabels: { app: api } } }

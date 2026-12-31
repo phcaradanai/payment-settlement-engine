@@ -66,7 +66,7 @@ public sealed class AdjustmentService(Db db, ICorrectionRules rules)
     public Task<Adjustment> DecideAsync(Actor by, Guid id, bool approve) => db.InTransactionAsync(async c =>
     {
         var row = await c.QuerySingleOrDefaultAsync<Adjustment>("select * from ops.adjustment where id = @id for update", new { id }) ?? throw DomainException.NotFound("Adjustment");
-        if (row.CreatedBy == by.Name) throw new DomainException(403, "four_eyes", "The person who proposed an adjustment cannot decide on it.");
+        if (by.Is(row.CreatedBy)) throw new DomainException(403, "four_eyes", "The person who proposed an adjustment cannot decide on it.");
         if (row.Status != "PROPOSED") throw DomainException.Conflict("illegal_transition", $"This adjustment is already {row.Status}.");
         Guid? journalId = null, settled = null;
         if (approve)

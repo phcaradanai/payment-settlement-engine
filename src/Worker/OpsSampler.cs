@@ -34,7 +34,12 @@ public sealed class OpsSampler
         Gauge("pse.notifications.dead", s => s.DeliveriesDead, "Merchant notifications that gave up");
         Gauge("pse.reconciliation.open_cases", s => s.OpenCases, "Reconciliation cases waiting for a person");
         Gauge("pse.settlement.unresolved", s => s.SettlementsUnresolved, "Approved batches without a final outcome");
+        Gauge("pse.settlement.unfunded", s => s.SettlementsUnfunded, "Approved batches that the bank account cannot cover");
         Gauge("pse.settlement.lag_seconds", s => s.OldestSettlementSeconds, "Age of the oldest approved, unfinished batch");
+        // No measurement at all without a backup: a zero would look like good news.
+        void Backup(string name, Func<OpsSnapshot, long?> read, string description) => Telemetry.Meter.CreateObservableGauge(name, () => read(last) is { } value ? [new Measurement<long>(value)] : Array.Empty<Measurement<long>>(), description: description);
+        Backup("pse.backup.receiving", s => s.BackupReceiving is { } on ? (on ? 1 : 0) : null, "1 while the continuous backup is connected");
+        Backup("pse.backup.lag_bytes", s => s.BackupLagBytes, "Changes the continuous backup has not received yet");
         Telemetry.Meter.CreateObservableGauge("pse.payments", () => payments.Select(p => new Measurement<long>(p.Count, new KeyValuePair<string, object?>("status", p.Status))), description: "Payments by status");
         Telemetry.Meter.CreateObservableGauge("pse.ledger.invariant_violations", () => invariants.Select(i => new Measurement<long>(i.Violations, new KeyValuePair<string, object?>("check", i.Check))), description: "Rows that break a financial invariant. Anything above zero is an incident.");
         // After an error the numbers above keep their last value. These two tell how old that is.

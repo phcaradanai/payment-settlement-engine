@@ -44,16 +44,20 @@ x-personas: &personas
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     command: >-
       postgres -c max_connections=200 -c shared_buffers=512MB -c effective_cache_size=1GB -c max_wal_size=2GB
       -c log_lock_waits=on -c deadlock_timeout=200ms -c log_min_duration_statement=1000
+      -c hba_file=/etc/pse/pg_hba.conf -c max_slot_wal_keep_size=8GB -c synchronous_standby_names=
     environment:
       POSTGRES_PASSWORD: ${PSE_DB_ADMIN_PASSWORD}
       PSE_DB_OWNER_PASSWORD: ${PSE_DB_OWNER_PASSWORD}
       PSE_DB_PROVIDER_PASSWORD: ${PSE_DB_PROVIDER_PASSWORD}
-    volumes: ["db:/var/lib/postgresql/data", "./db-init:/docker-entrypoint-initdb.d:ro"]
+    # The last three settings are here because of the continuous backup (backup.yml), and right for a system without it as well. A slot makes the
+    # database keep what the archive has not read yet, but never more than 8 GB, because a full disk would stop payments. And without backup.yml
+    # nothing waits for an archive that nobody writes any more: a setting given here counts more than one stored in the database.
+    volumes: ["db:/var/lib/postgresql/data", "./db-init:/docker-entrypoint-initdb.d:ro", "./backup/pg_hba.conf:/etc/pse/pg_hba.conf:ro"]
     networks: [lab]
     mem_limit: 2g
     shm_size: 256m
@@ -61,13 +65,13 @@ services:
 
   # A new volume belongs to root, and Kafka runs as an unprivileged user.
   kafka-volume:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     entrypoint: ["chown", "1000:1000", "/data"]
     network_mode: none
     volumes: ["kafka:/data"]
 
   kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka-native:4.1.0@sha256:9a9d16e608944f8f7d30c75c5a5fec0d59f44893f27536b4f0cd6f19ae09164d
     restart: unless-stopped
     depends_on: { kafka-volume: { condition: service_completed_successfully } }
     environment:
@@ -161,7 +165,7 @@ services:
     volumes: ["../../out:/out"]
 
   k6:
-    image: grafana/k6:${PSE_K6_VERSION:-2.4.0}
+    image: grafana/k6:${PSE_K6_VERSION:-2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276}
     profiles: [bench]
     user: ${PSE_USER:-1000:1000}
     volumes: ["../../tests/Load:/load:ro", "../../out:/out"]
@@ -183,7 +187,7 @@ services:
 
   # A second, empty database server for the restore drill. Its data lives in memory and disappears with it.
   db-restore:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     profiles: [drill]
     environment:
       POSTGRES_PASSWORD: ${PSE_DB_ADMIN_PASSWORD}

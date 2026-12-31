@@ -59,11 +59,17 @@ export function useFocus(...keys: (string | undefined)[]) {
 
 const kinds: Record<string, Pile['kind']> = { PROVIDER_CLEARING: 'provider', BANK_CLEARING: 'bank', FEE_REVENUE: 'fees', MERCHANT_PAYABLE: 'merchant' };
 const names: Record<Pile['kind'], string> = { provider: 'Card provider', bank: 'Our bank', fees: 'Our fees', merchant: '' };
-export const keyOf = (a: Account) => (a.merchant_id ? `m-${a.merchant_id}` : kinds[a.type] ?? a.type);
+export const keyOf = (a: Account) => (a.merchant_id ? `m-${a.merchant_id}` : kinds[a.type] ?? 'fees');
 const ROOM = 4;
 /** One place for each account. The market has room for four shops: with more merchants, the last one stands for all the others together, so that both sides still add up. */
+/** What a merchant owes us is taken off what we owe them, and our own money lies with our fees: one pile, one owner. */
+const into: Record<string, [Pile['kind'], 1 | -1]> = { MERCHANT_RECEIVABLE: ['merchant', -1], PLATFORM_FUNDS: ['fees', 1] };
 export function pilesOf(accounts: Account[]): Pile[] {
   const all = accounts.filter(a => kinds[a.type]).map((a): Pile => ({ key: keyOf(a), kind: kinds[a.type]!, name: a.merchant_name ?? names[kinds[a.type]!], minor: a.balance_minor, to: `/ledger/${a.id}` }));
+  for (const a of accounts) {
+    const [kind, sign] = into[a.type] ?? [], pile = kind && all.find(p => p.key === (kind === 'merchant' ? `m-${a.merchant_id}` : kind));
+    if (pile) pile.minor += sign! * a.balance_minor;
+  }
   const shops = all.filter(p => p.kind === 'merchant');
   if (shops.length <= ROOM) return all;
   const others = shops.slice(ROOM - 1);
@@ -71,13 +77,13 @@ export function pilesOf(accounts: Account[]): Pile[] {
 }
 
 export const nobodysMoney: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'> = { captured_minor: 0, refunded_minor: 0, fee_minor: 0, fee_reversed_minor: 0, merchant_net_minor: 0, provider_settled_at: null };
-/** Where the money of a single payment is. All a merchant may see, and enough for the example on the sign-in page. */
-export function pilesOfPayment(p: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'>, merchant: { key: string; name: string }, paidOut: boolean): Pile[] {
+/** Where the money of a single payment is. All a merchant may see, and enough for the example on the sign-in page. `late` is what the merchant owes back, because it was refunded after it had been paid out. */
+export function pilesOfPayment(p: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'>, merchant: { key: string; name: string }, paidOut: boolean, late = 0): Pile[] {
   const fee = p.fee_minor - p.fee_reversed_minor, held = p.captured_minor - p.refunded_minor;
   return [
     { key: 'provider', kind: 'provider', name: names.provider, minor: p.provider_settled_at ? 0 : held },
-    { key: 'bank', kind: 'bank', name: names.bank, minor: p.provider_settled_at ? (paidOut ? fee : held) : 0 },
-    { ...merchant, kind: 'merchant', minor: paidOut ? 0 : p.merchant_net_minor },
+    { key: 'bank', kind: 'bank', name: names.bank, minor: p.provider_settled_at ? (paidOut ? fee - late : held) : 0 },
+    { ...merchant, kind: 'merchant', minor: paidOut ? -late : p.merchant_net_minor },
     { key: 'fees', kind: 'fees', name: names.fees, minor: fee },
   ];
 }

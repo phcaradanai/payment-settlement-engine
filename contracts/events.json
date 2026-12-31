@@ -165,6 +165,7 @@
       "status",
       "reason",
       "provider_ref",
+      "after_payout",
       "created_at",
       "completed_at",
       "provider_settled_at"
@@ -180,9 +181,15 @@
       "status",
       "reason",
       "provider_ref",
+      "after_payout",
       "created_at",
       "completed_at",
       "provider_settled_at"
+    ]
+  },
+  "webhook.test": {
+    "data": [
+      "message"
     ]
   }
 }

@@ -1,0 +1,159 @@
+# A rehearsal of production on one machine: ASPNETCORE_ENVIRONMENT=Production, TLS on every connection that leaves a host, secrets as files,
+# staff behind a real identity provider with a second factor. Started, checked and removed by `scripts/pse.sh production-drill`.
+# Not for real money as it stands: the payment provider is still the simulator, and there is one copy of everything.
+name: pse-production
+
+x-app: &app
+  restart: "no"
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 768m
+
+x-env: &env
+  ASPNETCORE_ENVIRONMENT: Production
+  PSE_SECRETS_DIR: /made/secrets
+  SSL_CERT_FILE: /made/ca/ca.crt # The certificate authority of the rehearsal. With public certificates this line goes away.
+  Provider__BaseUrl: https://provider.pse.test
+  Provider__Sandbox: "false"
+  Notifications__AllowPublicHosts: "true"
+  Notifications__MaxTries: "20"
+  Notifications__BaseDelayMs: "5000"
+
+# Every service sees its own secrets and nobody else's. Needs Docker 26 or later, which can mount a part of a volume.
+x-ca: &ca { type: volume, source: made, target: /made/ca, read_only: true, volume: { subpath: ca } }
+
+services:
+  # Certificates, passwords and the realm of the identity provider, new for every rehearsal.
+  prepare:
+    image: pse-tools
+    user: "0:0"
+    network_mode: none
+    environment: { ASPNETCORE_ENVIRONMENT: Rehearsal }
+    command: rehearsal-prepare
+    volumes: ["made:/made"]
+
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    entrypoint: ["sh", "-c"]
+    # PostgreSQL insists on owning its private key.
+    command:
+      - |
+        for n in PSE_DB_OWNER_PASSWORD PSE_DB_PROVIDER_PASSWORD POSTGRES_PASSWORD; do export "$$n=$$(cat /made/secrets/$$n)"; done
+        install -o postgres -g postgres -m 600 /made/secrets/tls.key /var/lib/postgresql/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/made/secrets/tls.crt -c ssl_key_file=/var/lib/postgresql/server.key -c ssl_min_protocol_version=TLSv1.2 -c hba_file=/etc/pse/pg_hba.conf
+    volumes:
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/db } }
+      - ./pg_hba.conf:/etc/pse/pg_hba.conf:ro
+      - ../compose/db-init:/docker-entrypoint-initdb.d:ro
+    tmpfs: ["/var/lib/postgresql/data:size=1000m"]
+    networks: { data: { aliases: [db.pse.test] } }
+    depends_on: { prepare: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d pse"], interval: 1s, timeout: 3s, retries: 60 }
+
+  migrate:
+    <<: *app
+    image: pse-tools
+    command: migrate
+    environment: *env
+    volumes:
+      - *ca
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/tools } }
+    networks: [data]
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    <<: *app
+    image: pse-api
+    environment:
+      <<: *env
+      AllowedHosts: pay.pse.test
+      Http__TrustedProxies__0: ${PSE_EDGE_SUBNET:-10.213.4.0/24}
+      Access__StaffKeys: "false"
+      Sso__Authority: https://login.pse.test/realms/pse
+      Sso__ClientId: pse-console
+      Sso__Name: Pse staff account
+      Sso__RequiredAmr__0: otp
+    volumes:
+      - *ca
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/api } }
+    networks: [edge, data]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  worker:
+    <<: *app
+    image: pse-worker
+    environment: *env
+    volumes:
+      - *ca
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/worker } }
+    networks: [edge, data]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  provider:
+    <<: *app
+    image: pse-provider
+    environment:
+      ASPNETCORE_ENVIRONMENT: Rehearsal
+      PSE_SECRETS_DIR: /made/secrets
+      SSL_CERT_FILE: /made/ca/ca.crt
+      Sim__WebhookUrl: https://pay.pse.test/v1/webhooks/mock
+    volumes:
+      - *ca
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/provider } }
+    networks: [edge, data]
+    depends_on: { db: { condition: service_healthy } }
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
+    command: start --import-realm --http-enabled=true --proxy-headers=xforwarded --hostname=https://login.pse.test --db=dev-file --health-enabled=true
+    environment: { JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m" }
+    entrypoint: ["bash", "-c", "export KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /made/secrets/admin-password) && mkdir -p /opt/keycloak/data/import && cp /made/secrets/pse-realm.json /opt/keycloak/data/import/ && exec /opt/keycloak/bin/kc.sh \"$$@\"", "kc"]
+    volumes:
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/keycloak } }
+    networks: [edge]
+    mem_limit: 1200m
+    depends_on: { prepare: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  proxy:
+    <<: *app
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    cap_add: [NET_BIND_SERVICE]
+    environment: { XDG_DATA_HOME: /tmp, XDG_CONFIG_HOME: /tmp }
+    volumes:
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/proxy } }
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      edge: { aliases: [pay.pse.test, login.pse.test, provider.pse.test] }
+      outside: { aliases: [pay.pse.test, login.pse.test, provider.pse.test] }
+    depends_on: { api: { condition: service_healthy }, keycloak: { condition: service_healthy }, provider: { condition: service_started } }
+
+  # Comes from outside like a browser or a merchant would. It also asks the database, to see what that refuses.
+  check:
+    <<: *app
+    image: pse-tools
+    profiles: [check]
+    command: rehearsal-check
+    environment: { ASPNETCORE_ENVIRONMENT: Rehearsal, PSE_SECRETS_DIR: /made/secrets, SSL_CERT_FILE: /made/ca/ca.crt }
+    volumes:
+      - *ca
+      - { type: volume, source: made, target: /made/secrets, read_only: true, volume: { subpath: secrets/check } }
+    networks: [outside, data]
+
+networks:
+  outside: {}
+  edge: { ipam: { config: [{ subnet: "${PSE_EDGE_SUBNET:-10.213.4.0/24}" }] } }
+  data: { internal: true }
+volumes: { made: {} }

@@ -1,6 +1,6 @@
 # ADR 0003: Refund, fee reversal and settlement policy
 
-**Status:** accepted
+**Status:** accepted, partly replaced by [ADR 0008](0008-refunds-after-payout.md)
 
 ## Fee
 
@@ -22,16 +22,16 @@ It is cumulative on purpose. Rounding each partial refund on its own drifts; thi
 
 ## Refund after payout
 
-Out of scope for the MVP. A payment that belongs to an active settlement batch rejects refunds with `409 payment_in_settlement`. There is no merchant receivable and no negative payable.
+Was refused in the first version. [ADR 0008](0008-refunds-after-payout.md) replaces that: once the batch is `PAID`, the merchant owes us their share.
 
-This includes batches still waiting for approval, so the approver signs exactly what was reviewed. The cost is that a refund must wait until the batch is cancelled. Cancelling an `OPEN` batch releases its payments.
+While a batch is not finished, its payments still reject refunds with `409 payment_in_settlement`, so the approver signs exactly what was reviewed. Cancelling an `OPEN` batch releases them.
 
 ## Settlement eligibility
 
 A payment can enter a batch when **all** hold:
 
 1. It is `CAPTURED` at or before the cutoff.
-2. Its money arrived: its capture was matched against a provider statement, or [a correction](0007-corrections.md) booked it as received. Merchants are paid from money that arrived, so bank clearing cannot go negative.
+2. Its money arrived: its capture was matched against a provider statement, or [a correction](0007-corrections.md) booked it as received. Merchants are paid from money that arrived.
 3. It has no `PENDING` refund.
 4. It is not in another active batch.
 5. Its net amount is above zero.

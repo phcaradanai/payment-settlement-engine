@@ -2,7 +2,7 @@
 
 Synthetic load on one laptop. The numbers compare versions of this system with each other and with the targets below. They are not a claim about production.
 
-There are two series. The **first** missed the latency target in many runs, and its cause was unknown. The **second** ran after that cause had been looked for and part of it removed. They ran hours apart on a machine that was doing other work, so the difference between them is **not** a measurement of the change. The [direct comparison](#what-made-it-slow) is.
+There are three series. The **first** missed the latency target in many runs, and its cause was unknown. The **second** ran after that cause had been looked for and part of it removed. The **third** measured the current version, after it had learned to refund paid-out money, to sign staff in and to notify any merchant; it missed the target once, on a day when the laptop's [disk stood still](#the-third-series-and-the-disk) for seconds at a time. They ran hours apart on a machine that was doing other work, so the difference between them is **not** a measurement of any change. The comparisons in which two versions took turns are: [first against second](#what-made-it-slow), [second against third](#the-third-series-and-the-disk).
 
 ## Setup
 
@@ -11,11 +11,12 @@ There are two series. The **first** missed the latency target in many runs, and 
 | Machine | Laptop, AMD Ryzen AI 7 350, 16 logical CPUs, Docker Desktop on Windows 11 with 16 GB for Docker |
 | Database | PostgreSQL 17.12 in a container, with its safe defaults (`fsync` and `synchronous_commit` on) and a 2 GiB memory limit |
 | Load generator | k6 2.4.0, on the same machine |
+| Third series | 2026-12-31, 11:38 to 11:52 UTC, source hash `8f2de9c5f49dc72c` |
 | Second series | 2026-12-30, 16:53 to 17:07 UTC, source hash `5807da15bb945245` |
 | First series | 2026-12-30, 13:50 to 14:57 UTC, source hash `1c55821a4e14d3ca` |
 
 - The hash covers `src`, `db`, `web`, the Compose files and the load script. The tree had no commit yet, so it stands in for one.
-- **The code has changed since.** Later work changed manual corrections, reconciliation, the ledger check and the console, and added guards to settlement. On the path measured here, from creating a payment to refunding it, one thing is different: the index on idempotency keys now follows the time a request finished. Matching statements changed more. Neither series was repeated, so the numbers belong to the hash above.
+- The numbers of each series belong to its hash. Projection and indexes, sixteen balance rows and waiting for the disk were measured with older versions and not repeated.
 - **The laptop was not idle.** Other containers, unrelated to this project, used the CPU at the same time. A run waited for them to use less than four cores, up to a limit, and then started anyway. Their load during each run is in the tables. Read the spread and not only the best run.
 
 ## Workload
@@ -49,11 +50,17 @@ One flow is five requests on average:
 
 ### Financial targets: met in every run
 
-Across all 34 runs of both series: **0** unbalanced journals, **0** duplicate captures, **0** broken invariants, **0** unexpected answers. That includes every deliberate pair of captures sent at the same moment with one key.
+Across all 43 runs of the three series: **0** unbalanced journals, **0** duplicate captures, **0** broken invariants, **0** unexpected answers. That includes every deliberate pair of captures sent at the same moment with one key.
 
 ### Latency target
 
 p95 in ms, provider wait included:
+
+| Requests/s | Third series: runs | Target met | p95 of each run | Other containers (cores) |
+|--:|--:|--:|--:|--:|
+| 25 | 3 | **3 of 3** | 233, 132, 184 | 0.6 to 1.2 |
+| 100 | 3 | **3 of 3** | 241, 274, 317 | 1.0 to 2.6 |
+| 250 | 3 | **2 of 3** | **563**, 153, 181 | 0.6 to 3.4 |
 
 | Requests/s | Second series: runs | Target met | p95 of each run | Other containers (cores) |
 |--:|--:|--:|--:|--:|
@@ -71,7 +78,30 @@ p95 in ms, provider wait included:
 
 What is not shown: longer runs than 45 seconds, more than 250 requests per second, and a machine as busy as in the worst moments of the first series.
 
-Every run in one table: [runs.md](runs.md).
+Every run in one table: [third series](third-series/runs.md), [second series](runs.md).
+
+### The third series and the disk
+
+The current version missed the target once and was slower than the second series at every rate. Two explanations were possible: the new code, or the day.
+
+**The new code costs the same.** The version before it (commit `d485259`) and the current one took turns, each with a database of its own:
+
+| Per payment flow, 100 requests/s | Before, both runs | Current, both runs |
+|---|--:|--:|
+| Statements sent to the main database | 71.9, 71.8 | 72.4, 72.2 |
+| Pages read | 1266, 966 | 1110, 1144 |
+| Write-ahead log (kB) | 25.1, 25.5 | 25.6, 25.4 |
+
+| p95 in ms, taking turns | Before | Current |
+|---|---|---|
+| 100 requests/s | 75, 60, 60, 62, **552**, 63 | 63, 65, 481, 70, 65, 66 |
+| 250 requests/s | **754**, 86, 344, 268 | 70, 237, 70, 355 |
+
+Both have quick runs and slow runs, and the two that missed the target here belong to the older version.
+
+**The day was slower.** Eight of the nine runs contain one to three moments in which nothing in the database moves for one to three seconds, even the query that takes the samples. So the last test left this system out: an empty PostgreSQL in a container of its own, 200 tiny commits per second for three minutes. Its slowest commit took **3.4 seconds**, and 1,320 of 33,529 took more than a quarter of a second. A commit waits for the disk, and this disk, shared with everything else on the laptop, sometimes does not answer.
+
+That also fits the slow seconds with `WALWrite` waits [below](#what-made-it-slow). It does not prove that every slow run of the earlier series had this cause, because nobody measured the disk on those days. And it is not an excuse: on a machine like this one the target is not always met. All numbers: [turns.txt](third-series/turns.txt).
 
 ### What made it slow
 
@@ -120,6 +150,7 @@ Raw data: [the alternating runs](raw/old-and-new/runs.txt), [the cost per flow](
 
 | Series and statement | Planted errors | Cases expected | Found | Missed | Extra | Time to import, match and book |
 |---|--:|--:|--:|--:|--:|--:|
+| Third, 15,514 lines | 300 | 349 | 349 | 0 | 0 | 3.1 s |
 | Second, 15,527 lines | 300 | 342 | 342 | 0 | 0 | 4.1 s |
 | First, 24,134 lines | 300 | 338 | 338 | 0 | **2** | 11.2 s |
 | First, 4,076 lines | 300 | 334 | 334 | 0 | 0 | 0.9 s |
@@ -196,4 +227,4 @@ COMPARE_SLOTS=1 RATES="250" make bench            # one balance row against sixt
 
 `make bench` builds a separate copy of the system on port 18081, measures it, and removes it afterwards. Your demo and its data are not involved. `KEEP=1` leaves the copy running.
 
-Results are written to `out/bench`. Raw data: [second series and comparison](raw), [first series](first-series/raw).
+Results are written to `out/bench`. Raw data: [third series](third-series/raw), [second series and comparison](raw), [first series](first-series/raw).

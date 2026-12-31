@@ -28,7 +28,7 @@ public sealed class IntentOutcomes : IOutcomeHandler
 
             case Operation.Capture:
                 var fee = Fees.Calculate(a.AmountMinor, intent.FeeBps);
-                var payable = await LedgerService.MerchantAccountAsync(c, a.MerchantId);
+                var payable = await LedgerService.PayableAccountAsync(c, a.MerchantId);
                 await FinishAsync(c, a, "payment.captured", await c.QuerySingleAsync<Intent>("""
                     update pay.payment_intent set status = @Next, captured_minor = @AmountMinor, fee_minor = @fee, captured_at = clock_timestamp(),
                            last_error = null, version = version + 1, updated_at = clock_timestamp() where id = @Id returning *
@@ -47,7 +47,9 @@ public sealed class IntentOutcomes : IOutcomeHandler
 
             case Operation.Refund:
                 var reversal = Fees.Reversal(intent.FeeMinor, intent.CapturedMinor, checked(intent.RefundedMinor + a.AmountMinor), intent.FeeReversedMinor);
-                var owed = await LedgerService.MerchantAccountAsync(c, a.MerchantId);
+                // The merchant's share comes out of what we owe them. If that was already paid out, they owe it to us instead.
+                var share = await c.QuerySingleAsync<bool>("select after_payout from pay.refund where id = @RefundId", new { a.RefundId })
+                    ? await LedgerService.ReceivableAccountAsync(c, a.MerchantId) : await LedgerService.PayableAccountAsync(c, a.MerchantId);
                 await FinishAsync(c, a, "refund.succeeded", await c.QuerySingleAsync<Refund>("""
                     update pay.payment_intent set refunded_minor = refunded_minor + @AmountMinor, refund_pending_minor = refund_pending_minor - @AmountMinor,
                            fee_reversed_minor = fee_reversed_minor + @reversal, version = version + 1, updated_at = clock_timestamp() where id = @Id;
@@ -56,7 +58,7 @@ public sealed class IntentOutcomes : IOutcomeHandler
                     """, new { intent.Id, a.AmountMinor, reversal, outcome.ProviderRef, a.RefundId }));
                 await LedgerService.PostAsync(c, $"refund:{a.RefundId}", "REFUND",
                 [
-                    Posting.Debit(owed, a.AmountMinor - reversal),
+                    Posting.Debit(share, a.AmountMinor - reversal),
                     Posting.Debit(PlatformAccounts.FeeRevenue, reversal),
                     Posting.Credit(PlatformAccounts.ProviderClearing, a.AmountMinor),
                 ], new JournalLinks(IntentId: intent.Id, RefundId: a.RefundId));

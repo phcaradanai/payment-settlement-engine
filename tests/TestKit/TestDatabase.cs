@@ -52,7 +52,7 @@ public sealed class TestDatabase : IAsyncDisposable
     public async Task AssertInvariantsAsync()
     {
         var results = await VerifyAsync();
-        Assert.True(results.Count >= 26, "verify returned fewer checks than expected");
+        Assert.True(results.Count >= 28, "verify returned fewer checks than expected");
         Assert.All(results, r => Assert.True(r.Violations == 0, $"{r.Check}: {r.Violations} violation(s), e.g. {r.Sample}"));
     }
 

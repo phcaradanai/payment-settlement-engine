@@ -6,6 +6,9 @@
 | A webhook is marked `CONFLICT` or `UNMATCHED` | [Duplicate and contradicting events](duplicate-events.md) |
 | Open reconciliation cases, a broken ledger invariant, or a ledger check that has stopped | [Reconciler discrepancy](reconciler-discrepancy.md) |
 | An approved batch does not reach `PAID` or `FAILED` | [Stale settlement](stale-settlement.md) |
+| An approved payout waits for money in the bank | [Stale settlement](stale-settlement.md#a-payout-waits-for-money) |
+| The backup is not receiving or falls behind | [Which copy to restore from](backup-restore.md#which-copy-to-restore-from) |
+| Somebody has to be locked out at once | Console, Operations, Staff: an approver locks them out with a reason. Then close the account in the company's directory. |
 | The event backlog grows, or notifications are given up | [Broker outage](broker-outage.md) |
 | PostgreSQL is down or its data is lost | [Database outage and restore](backup-restore.md) |
 

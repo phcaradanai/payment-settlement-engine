@@ -9,11 +9,12 @@ public sealed record CreateIntentRequest(string? Reference, long? AmountMinor, s
 public sealed record CaptureRequest(long? AmountMinor = null);
 public sealed record RefundRequest(long? AmountMinor = null, string? Reason = null);
 
-/// <summary>Lets the settlement module veto a refund without the payment module knowing its tables.</summary>
+/// <summary>Lets the settlement module judge a refund without the payment module knowing its tables.</summary>
 public interface IRefundGuard
 {
-    /// <summary>Called while the intent row is locked.</summary>
-    Task<bool> IsInSettlementAsync(NpgsqlConnection c, Guid intentId);
+    /// <summary>Called while the intent row is locked. Throws if the refund has to wait or nobody could cover it.</summary>
+    /// <returns>Whether the payment was already paid out, so that the merchant owes us their share of the refund. See ADR 0008.</returns>
+    Task<bool> RequireCoverAsync(NpgsqlConnection c, Intent intent, long amountMinor);
 }
 
 public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard refundGuard)
@@ -77,19 +78,18 @@ public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard r
         return StartAsync(merchant, intentId, "refund", key, request, async (c, intent) =>
         {
             if (intent.Status != IntentStatus.Captured) throw DomainException.Conflict("illegal_transition", $"A {intent.Status} payment cannot be refunded.");
-            // The intent row is locked. Creating a settlement batch takes the same lock, so exactly one of the two sees the other.
-            if (await refundGuard.IsInSettlementAsync(c, intent.Id))
-                throw DomainException.Conflict("payment_in_settlement", "This payment is in a settlement batch. Refunds after settlement are not supported.");
             var available = intent.CapturedMinor - intent.RefundedMinor - intent.RefundPendingMinor;
             var amount = request.AmountMinor ?? available;
             if (amount <= 0 || amount > available) throw DomainException.Invalid("refund_exceeds_captured", $"At most {available} can still be refunded.");
+            // The intent row is locked. Creating a settlement batch takes the same lock, so exactly one of the two sees the other.
+            var afterPayout = await refundGuard.RequireCoverAsync(c, intent, amount);
 
             var refundId = Guid.CreateVersion7();
             await c.ExecuteAsync("""
-                insert into pay.refund (id, intent_id, merchant_id, amount_minor, status, reason, idempotency_key)
-                values (@refundId, @Id, @MerchantId, @amount, 'PENDING', @Reason, @key);
+                insert into pay.refund (id, intent_id, merchant_id, amount_minor, status, reason, idempotency_key, after_payout)
+                values (@refundId, @Id, @MerchantId, @amount, 'PENDING', @Reason, @key, @afterPayout);
                 update pay.payment_intent set refund_pending_minor = refund_pending_minor + @amount, version = version + 1, updated_at = clock_timestamp() where id = @Id
-                """, new { refundId, intent.Id, intent.MerchantId, amount, request.Reason, key });
+                """, new { refundId, intent.Id, intent.MerchantId, amount, request.Reason, key, afterPayout });
             var captureRef = await c.QuerySingleAsync<string>("select provider_ref from pay.attempt where intent_id = @Id and operation = 'CAPTURE' and status = 'SUCCEEDED'", new { intent.Id });
             return NewAttempt(intent, Operation.Refund, amount, captureRef, refundId);
         });

@@ -1,0 +1,35 @@
+# For real use. There is no database, no simulator and no demo sign-in in here. Read README.md, replace every "example", then:
+#   kubectl apply -k deploy/k8s-production
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pse
+resources: [namespace.yaml, migrate.yaml, api.yaml, worker.yaml, network.yaml]
+images: # By digest, so that what was scanned is what runs.
+  - { name: pse-api, newName: registry.example/pse-api, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+  - { name: pse-worker, newName: registry.example/pse-worker, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+  - { name: pse-tools, newName: registry.example/pse-tools, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+configMapGenerator:
+  - name: engine
+    literals:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - PSE_SECRETS_DIR=/secrets
+      - Provider__BaseUrl=https://provider.example
+      - Provider__Sandbox=false
+      - Notifications__AllowPublicHosts=true
+      - Notifications__MaxTries=20
+      - Notifications__BaseDelayMs=5000
+  - name: api
+    literals:
+      - AllowedHosts=pay.example
+      - Http__TrustedProxies__0=10.0.0.0/16
+      - Access__StaffKeys=false
+      - Sso__Authority=https://login.example/realms/company
+      - Sso__ClientId=pse-console
+      - Sso__RequiredAmr__0=mfa
+  - name: worker
+    literals:
+      - Worker__Brokers=kafka.example:9093
+      - Worker__TopicReplicas=3
+      - Worker__Kafka__security.protocol=SASL_SSL
+      - Worker__Kafka__sasl.mechanism=SCRAM-SHA-512
+      - Worker__Kafka__sasl.username=pse

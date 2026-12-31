@@ -3,7 +3,7 @@ import { ApiError, get, post, type Journal, type Merchant, type Page, type Payme
 import { icons } from '../icons';
 import { useShared } from '../shared';
 import { nobodysMoney, pilesOfPayment, setStage, useFocus } from '../stage';
-import { Choice, Empty, Item, Items, Link, Load, Say, SessionContext, Status, Steps, Top, View, checked, forgetKey, go, keyFor, money, parseMoney, short, stateName, time, useAction, useFilter, useLive, useMore, useRole, words, type StepState, when } from '../ui';
+import { Choice, Empty, Item, Items, Link, Load, Say, SessionContext, Status, Steps, Top, View, checked, forgetKey, go, keyFor, money, parseMoney, short, stateName, time, useAction, useFilter, useLive, useMore, useRole, useSite, words, type StepState, when } from '../ui';
 import { Journals } from './Journals';
 
 const scenarios: [string, string][] = [
@@ -57,8 +57,12 @@ export function PaymentsPage({ id }: { id?: string }) {
   );
 }
 
+/** The merchant's share of what was refunded after it had been paid out. */
+const lateNet = (d: PaymentDetail) => d.refunds.filter(r => r.after_payout && r.status === 'SUCCEEDED').reduce((n, r) => n + r.amount_minor - r.fee_reversal_minor, 0);
+
 /** Where the money is, which is what everyone who opens a payment wants to know. */
-function Way({ d: { payment: p, payout }, staff }: { d: PaymentDetail; staff: boolean }) {
+function Way({ d, staff }: { d: PaymentDetail; staff: boolean }) {
+  const { payment: p, payout } = d, late = lateNet(d);
   const steps = (...states: StepState[]) => (['Created', 'Authorized', 'Captured', 'Arrived', 'Paid out'] as const).map((name, i): [string, StepState] => [name, states[i] ?? 'ahead']);
   const say = (marks: [string, StepState][], text: ReactNode) => <Steps label="How far the money has come" steps={marks}>{text}</Steps>;
   const authorized = p.authorized_minor > 0;
@@ -71,7 +75,7 @@ function Way({ d: { payment: p, payout }, staff }: { d: PaymentDetail; staff: bo
     case 'VOIDED': return say(authorized ? steps('done', 'done', 'stopped') : steps('done', 'stopped'), 'Voided before any money moved.');
     case 'FAILED': return say(authorized ? steps('done', 'done', 'stopped') : steps('done', 'stopped'), 'It ended here. No money moved.');
   }
-  if (payout?.status === 'PAID') return say(steps('done', 'done', 'done', 'done', 'now'), <>Paid out on {time(payout.completed_at)}. {staff && <Link to={`/settlement/${payout.batch_id}`}>Open settlement</Link>}</>);
+  if (payout?.status === 'PAID') return say(steps('done', 'done', 'done', 'done', 'now'), <>Paid out on {time(payout.completed_at)}. {late > 0 && `${money(late)} was refunded after that and is taken from a later payout. `}{staff && <Link to={`/settlement/${payout.batch_id}`}>Open settlement</Link>}</>);
   if (!p.provider_settled_at) return say(steps('done', 'done', 'now'), "The provider holds the money. It can be paid out once the provider's statement confirms it.");
   const arrived = `The money for this payment arrived. Booked on ${time(p.provider_settled_at)}.`;
   if (!payout) return say(steps('done', 'done', 'done', 'now'), p.merchant_net_minor > 0 ? `${arrived} It can go into the next settlement.` : `${arrived} Nothing is left to pay out.`);
@@ -85,6 +89,7 @@ function Checkout({ shop, onDone }: { shop: string; onDone: () => void }) {
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState('');
   const [scenario, setScenario] = useState('');
+  const { sandbox } = useSite();
   const { busy, run, note } = useAction();
   const submit = () => run(async () => {
     const minor = parseMoney(amount);
@@ -103,7 +108,7 @@ function Checkout({ shop, onDone }: { shop: string; onDone: () => void }) {
         <label className="price full">Amount in baht<input required inputMode="decimal" placeholder="0.00" value={amount} onChange={e => setAmount(e.target.value)} /></label>
         <div className="menu full">{menus.find(([name]) => name.test(shop))?.[1].map(([what, baht]) => <button key={what} type="button" className="plain" onClick={() => { setReference(what); setAmount(baht.toFixed(2)); }}>{what} <span>{baht}</span></button>)}</div>
         <label>Order reference<input required maxLength={100} placeholder="Table 4, lunch" value={reference} onChange={e => setReference(e.target.value)} /></label>
-        <label>The simulated provider should<select value={scenario} onChange={e => setScenario(e.target.value)}>{scenarios.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+        {sandbox && <label>The simulated provider should<select value={scenario} onChange={e => setScenario(e.target.value)}>{scenarios.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>}
         <button className="large" disabled={busy}>Create payment</button>
       </form>
       {note}
@@ -120,10 +125,11 @@ function Detail({ id, base, merchant, nameOf, onChange }: { id: string; base: st
   const shop = useContext(SessionContext).name;
   useFocus(!merchant && d ? `m-${d.payment.merchant_id}` : undefined);
   // A merchant may not read the ledger. The town shows them this payment alone.
-  const mine = merchant && d ? pilesOfPayment(d.payment, { key: 'mine', name: shop }, d.payout?.status === 'PAID') : undefined;
+  const mine = merchant && d ? pilesOfPayment(d.payment, { key: 'mine', name: shop }, d.payout?.status === 'PAID', lateNet(d)) : undefined;
   useEffect(() => { if (mine) setStage({ piles: mine, most: d!.payment.amount_minor, about: d!.payment.id }); }, [JSON.stringify(mine)]); // eslint-disable-line
   if (!d) return <section className="panel detail"><Load state={state}>{null}</Load></section>;
   const p = d.payment;
+  const paidOut = d.payout?.status === 'PAID';
   const left = p.captured_minor - p.refunded_minor - p.refund_pending_minor;
   const act = (action: string, done: string, body: unknown = {}, detail = '') => run(async () => {
     // Tied to the payment's version: a double click repeats, a new decision after a change is new.
@@ -149,8 +155,8 @@ function Detail({ id, base, merchant, nameOf, onChange }: { id: string; base: st
           {p.status === 'CREATED' && <button className="large" disabled={busy} onClick={() => void act('authorize', 'Authorized.')}>Authorize</button>}
           {p.status === 'AUTHORIZED' && <button className="large" disabled={busy} onClick={() => void act('capture', 'Captured.')}>Capture {money(p.authorized_minor)}</button>}
           {(p.status === 'CREATED' || p.status === 'AUTHORIZED') && <button className="plain large" disabled={busy} onClick={() => void act('void', 'Voided.')}>Void</button>}
-          {p.status === 'CAPTURED' && left > 0 && d.payout && <p className="caption">{d.payout.status === 'PAID' ? 'It can no longer be refunded here, because the money has been paid out to you.' : 'It cannot be refunded while it is in a settlement.'}</p>}
-          {p.status === 'CAPTURED' && left > 0 && !d.payout && (
+          {p.status === 'CAPTURED' && left > 0 && d.payout && <p className="caption">{paidOut ? 'You already have this money. A refund is taken from your next payout.' : 'It cannot be refunded while it is in a settlement.'}</p>}
+          {p.status === 'CAPTURED' && left > 0 && (!d.payout || paidOut) && (
             <form className="row" onSubmit={e => { e.preventDefault(); const amount = refund ? parseMoney(refund) : left; void (amount ? act('refunds', 'Refunded.', { amount_minor: amount }, String(amount)).then(() => setRefund('')) : run(async () => { throw new Error('Enter an amount such as 20.00.'); })); }}>
               <label className="inline">Refund<input inputMode="decimal" placeholder={money(left)} value={refund} onChange={e => setRefund(e.target.value)} aria-label="Refund amount in baht" /></label><button className="large" disabled={busy}>Refund</button>
             </form>

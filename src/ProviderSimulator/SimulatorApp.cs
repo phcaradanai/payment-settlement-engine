@@ -75,6 +75,7 @@ public static class SimulatorApp
     {
         var builder = WebApplication.CreateBuilder(args);
         configure?.Invoke(builder);
+        if (Environment.GetEnvironmentVariable("PSE_SECRETS_DIR") is { Length: > 0 } secrets) builder.Configuration.AddKeyPerFile(secrets, optional: false);
         var options = builder.Configuration.GetSection("Sim").Get<SimOptions>() ?? new SimOptions();
         if (options.ApiKey.Length < 16 || options.WebhookSecret.Length < 16) throw new InvalidOperationException("Sim:ApiKey and Sim:WebhookSecret must be set to at least 16 characters.");
         builder.AddPseTelemetry("provider-simulator");

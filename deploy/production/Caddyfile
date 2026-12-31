@@ -1,0 +1,29 @@
+# Ends TLS for everything the outside can see. A real installation puts its own domain and certificates here, or a load balancer in front.
+{
+	auto_https off
+	admin off
+	log {
+		level ERROR
+	}
+}
+(tls) {
+	tls /made/secrets/tls.crt /made/secrets/tls.key {
+		protocols tls1.2 tls1.3
+	}
+}
+https://pay.pse.test {
+	import tls
+	reverse_proxy api:8080
+}
+https://login.pse.test {
+	import tls
+	reverse_proxy keycloak:8080
+}
+https://provider.pse.test {
+	import tls
+	reverse_proxy provider:8080
+}
+# Plain http is answered by the API itself, which refuses it. A proxy that redirects would hide that a key was sent in the clear.
+http://pay.pse.test {
+	reverse_proxy api:8080
+}

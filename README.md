@@ -2,7 +2,7 @@
 
 A simulated payment system with a double-entry ledger, refunds, merchant settlement and reconciliation, built to stay correct when a process, a network or the provider fails in the middle of a payment.
 
-> **Lab project.** Every payment, merchant and statement is synthetic. It moves no real money, handles no card data, connects to no real gateway, and claims no compliance with any standard.
+> **Lab project.** Every payment, merchant and statement is synthetic. It moves no real money, handles no card data, connects to no real gateway, and is certified by nobody. It can be [installed the way production needs it](docs/architecture/production.md), and that page also lists what is missing before real money.
 
 ![The ledger page. The window shows a 3D town on endless ground, split by a white line: blue on the left for the money we hold, mango on the right for the merchants and fees it belongs to, with piles of coins beside each building. In front of it, a white panel lists the accounts and journals around the same kind of line, debits to the left and credits to the right](docs/images/ledger.png)
 
@@ -10,7 +10,9 @@ A simulated payment system with a double-entry ledger, refunds, merchant settlem
 
 - **Payments:** authorize, capture, void, partial refunds, against a simulated provider that can be slow, silent, wrong or repetitive on demand.
 - **Ledger:** every movement of money is a balanced, append-only journal. PostgreSQL enforces that, not the application.
-- **Settlement:** merchants are paid in batches that one person prepares and another approves, only from money that has arrived.
+- **Settlement:** merchants are paid in batches that one person prepares and another approves, only from money that has arrived. If a customer returns something after that, [the merchant owes us their share](docs/adr/0008-refunds-after-payout.md) and the next payout is smaller by it.
+- **Notifications:** merchants name their own server, get signed messages in the [Standard Webhooks](https://www.standardwebhooks.com/) format, and see what was delivered. [Names that lead into our own network](docs/adr/0010-merchant-webhooks.md) are never connected to.
+- **Staff sign-in:** with the [company's own accounts](docs/adr/0009-staff-sign-in.md) over OpenID Connect, with a second factor and exactly one role per person. The demo uses keys instead.
 - **Reconciliation:** imports the provider's CSV statement, matches it line by line and opens a case for every disagreement. It never adjusts the books by itself. Where a person has to, [a second one approves it](docs/adr/0007-corrections.md), and neither can take money that a payment still needs.
 - **Console:** a [till for merchants](docs/images/payment.png) that shows how far each payment's money has come, a ledger explorer that can replay the books journal by journal, [settlement](docs/images/settlement.png), [reconciliation](docs/images/reconciliation.png) and [operations](docs/images/operations.png). The town around it is drawn from the account balances and only illustrates them: every number is also on the page, which works the same without WebGL. Where the processor has to draw, the town is simpler and drawn only when something changed.
 
@@ -37,6 +39,9 @@ A tour:
 | `make fault-demo` | Lost replies, duplicates, races, and a real broker outage, against the running system |
 | `make reconcile-demo` | Plants errors in a statement and grades what the reconciler finds |
 | `make restore-drill` | Backs up, restores into an empty server, compares the books, takes a payment there |
+| `make pitr-drill` | Kills the database while payments come in, restores from the continuous backup, and counts what is missing |
+| `make production-drill` | Starts everything with production settings, TLS and a real identity provider (Keycloak), and tries it from outside |
+| `make scan` | Lists what is inside the images and looks for known vulnerabilities |
 | `make verify` | Re-checks every financial rule from the raw rows |
 | `make test`, `make integration`, `make e2e` | The test suites. `e2e` needs Node and runs in a copy of its own, which is removed afterwards. |
 | `make bench` | The load test |
@@ -68,7 +73,7 @@ The core idea: write down what you are about to ask the provider, ask without ho
 | Provider statement matches | Bank 100.00 | Provider clearing 100.00 |
 | Payout confirmed | Merchant payable 97.00 | Bank 97.00 |
 
-Read more: [architecture and state diagrams](docs/architecture/README.md), [accounting model](docs/accounting-model/README.md), [security model](docs/architecture/security.md), [decisions](docs/adr), [runbooks](docs/runbooks/README.md), [case study](docs/case-study/README.md), [OpenAPI](contracts/openapi.json), [events](contracts/events.json).
+Read more: [architecture and state diagrams](docs/architecture/README.md), [accounting model](docs/accounting-model/README.md), [security model](docs/architecture/security.md), [running it for real](docs/architecture/production.md), [decisions](docs/adr), [runbooks](docs/runbooks/README.md), [case study](docs/case-study/README.md), [OpenAPI](contracts/openapi.json), [events](contracts/events.json).
 
 ## Evidence
 
@@ -76,18 +81,20 @@ Measured on 2026-12-30 and 31 on one laptop, with synthetic transactions.
 
 | Check | Result |
 |---|---|
-| Automated tests | 274 passed: 65 unit, 161 integration on real PostgreSQL and Kafka, 19 contract, 10 crash, 19 browser |
+| Automated tests | 415 passed: 154 unit, 209 integration on real PostgreSQL and Kafka, 19 contract, 10 crash, 23 browser |
 | One capture sent 100 times at once | 1 capture at the provider, 1 journal |
-| 34 load runs, up to 250 requests/s | 0 unbalanced journals, 0 duplicate captures, 0 broken invariants |
-| Reconciling 15,527 statement lines with 300 planted errors | All 342 expected cases found, none missed, none extra, in 4.1 s. Version of 2026-12-30; the current one was checked with 262 lines: 26 of 26 cases, none extra. |
+| 43 load runs, up to 250 requests/s | 0 unbalanced journals, 0 duplicate captures, 0 broken invariants |
+| Reconciling 15,514 statement lines with 300 planted errors | All 349 expected cases found, none missed, none extra, in 3.1 s |
 | The same with 24,134 lines, earlier version | All 338 found, none missed, in 11.2 s. Two extra cases turned out to be [real](docs/benchmarks/README.md#reconciliation). |
 | Broker stopped during payments | 5 of 5 payments booked, every notification delivered after the restart |
-| Restore into an empty server | Same ledger digest, next payment taken 29 s after the backup started |
+| Restore into an empty server | Same ledger digest, next payment taken 52 s after the backup started |
+| Database killed while eight clients paid | All 303 confirmed payments were on the restored server, 28 of 28 ledger checks passed. The archive received every change synchronously. |
+| Production settings, TLS, Keycloak with one-time codes | 21 of 21 checks from outside passed: what has to work works, and what has to be refused is refused |
 | Going back one release and forward again | Same data, a payment taken at each step, all 19 ledger checks of that version passed. [Only for upgrades that add things](docs/runbooks/backup-restore.md#going-back-a-release). |
-| **p95 below 500 ms, provider wait included** | **Met in 9 of 9 runs of the version of 2026-12-30: at most 90 ms at 25 requests/s, 72 at 100 and 179 at 250.** An earlier version missed it in 6 of 17. The series was not repeated after the [changes since](docs/benchmarks/README.md#setup). |
+| **p95 below 500 ms, provider wait included** | **Missed in 1 of 9 runs of the current version** (563 ms at 250 requests/s). In the others at most 233 ms at 25 requests/s, 317 at 100 and 181 at 250. The version before it met it in 9 of 9, and the first one in 11 of 17. Taking turns, the last two cost the same; that day the laptop's disk [stood still for up to 3.4 s](docs/benchmarks/README.md#the-third-series-and-the-disk), also for an empty database. |
 | Installing from a fresh copy of the source | Current version, on Windows: `up`, `seed`, `smoke`, `reconcile-demo`, `fault-demo`, `restore-drill` and the dashboards. An earlier version, on Linux as an ordinary user and without any cache: every command in the CI workflow except the browser tests and the web job. |
 
-The earlier version threw away its query plans after every request and held shared rows locked for too long. Now one payment flow of about five requests needs 95 database statements where it needed 148, and about half the database CPU. Part of the difference between the two series may be luck, because the laptop was less busy during the second. [Benchmarks](docs/benchmarks/README.md) has every run, the raw data, a comparison in which both versions took turns, and what is still unexplained.
+The earlier version threw away its query plans after every request and held shared rows locked for too long. Now one payment flow of about five requests needs 95 database statements where it needed 148, and about half the database CPU. Part of the difference between the first two series may be luck, because the laptop was less busy during the second. [Benchmarks](docs/benchmarks/README.md) has every run, the raw data, a comparison in which both versions took turns, and what is still unexplained.
 
 ### Every failure has a test
 
@@ -106,9 +113,17 @@ The earlier version threw away its query plans after every request and held shar
 | A correction while a payout is under way | It cannot take what the payout needs | `A_correction_cannot_take_what_a_payout_under_way_needs` |
 | A correction and a statement for the same payment at the same moment | Its money is booked once | `An_approval_and_an_import_never_book_the_same_payment_twice` |
 | Two workers on one settlement | One payout, one journal | `Two_workers_and_an_unknown_payout_still_pay_once` |
+| Refunds racing past what a paid merchant can cover | Only what is covered succeeds | `Refunds_at_the_same_moment_cannot_together_exceed_what_covers_them` |
+| A late and an ordinary refund count on the same money | One of them is refused | `Late_and_ordinary_refunds_at_the_same_moment_cannot_count_on_the_same_money` |
+| A payout while a late refund has no answer yet | Refused until it has one | `Nothing_is_paid_out_that_a_refund_without_an_answer_still_counts_on` |
+| A debt written off while a settlement takes it back | One of them sees the other | `A_debt_cannot_be_given_up_and_taken_back_at_the_same_moment` |
+| A payout when the bank account is too low | Waits, and is never requested | `A_payout_waits_until_the_bank_account_holds_enough_for_it` |
+| A merchant's address leads into our network | Never connected to | `A_public_name_that_leads_into_our_network_is_never_connected_to` |
+| One merchant's server hangs, with thousands of notifications waiting | The others get theirs | `A_receiver_that_hangs_does_not_hold_up_the_others` |
+| Someone leaves a signed-in screen | Signed out after 15 minutes, and the password is asked for again | `After_a_session_ran_out_the_company_asks_again_who_this_is` |
 | Broker down | Payments continue, notifications catch up | `make fault-demo` stops the real broker |
 | Key revoked, foreign payment | Refused and audited | `A_revoked_key_stops_working_at_once_and_its_use_is_audited`, `Another_merchants_payment_does_not_exist_for_you` |
-| Database lost | Restored with identical books | `make restore-drill` |
+| Database lost | Restored with identical books | `make restore-drill`, `make pitr-drill` |
 
 The crash tests start the real API and worker as processes and kill them at a chosen line, without any clean-up.
 
@@ -116,14 +131,14 @@ The crash tests start the real API and worker as processes and kill them at a ch
 
 - **Simulated provider.** Its failures are the ones I thought of. A real one has others.
 - **A credit to a merchant is recorded, not paid out.** Settlements contain payments only. Money marked as received by a correction cannot be marked back.
-- **One currency** (THB), one capture per payment, no refund after a payout, no provider fees, no disputes, no tax.
+- **One currency** (THB), one capture per payment, no provider fees, no disputes, no tax.
 - **Going back a release is only practised for upgrades that add things.** Migrations only go forward; see [going back a release](docs/runbooks/backup-restore.md#going-back-a-release).
-- **Full dumps only.** The restore drill proves the backup works, not that nothing is lost since the last one.
-- **No TLS, no single sign-on, no secret manager.** See [known gaps](docs/architecture/security.md#known-gaps).
-- **Rate limits are kept per API process,** so two copies allow twice the rate. Behind a proxy, the limit per address needs [configuration first](docs/architecture/security.md#known-gaps).
+- **The demo is not a production installation.** `make up` has no TLS and uses keys for staff. `make production-drill` shows the other way, on one machine with one copy of everything.
+- **No high availability was tried for the database,** and the continuous backup is on the same machine until somebody puts it elsewhere.
+- **Rate limits are kept per API process,** so two copies allow twice the rate.
 - **Load numbers come from one laptop** that also ran the load generator and other work.
 
-**Not done:** a demo video, a tagged release, a cloud deployment. The [CI workflow](.github/workflows/ci.yml) passes a linter and its commands ran locally, but it has not run on GitHub yet. macOS is untested. The [Kubernetes manifests](deploy/k8s/README.md) ran once on a throwaway single-node cluster.
+**Not done:** a demo video, a tagged release, a cloud deployment. The [CI workflow](.github/workflows/ci.yml) runs on every push to `main`. macOS is untested. The [Kubernetes manifests](deploy/k8s/README.md) of the demo ran once on a throwaway single-node cluster; [those for production](deploy/k8s-production/README.md) were only checked against the schemas.
 
 ## Layout
 
@@ -133,7 +148,7 @@ web/            operator and merchant console (React)
 db/migrations/  schema, constraints, posting function, invariant checks
 tests/          Unit, Integration, Contract, Fault (process kills), E2E (browser), Load (k6)
 contracts/      OpenAPI and event contracts, checked by tests
-deploy/         Compose (supported), Kubernetes manifests
+deploy/         Compose (supported), production rehearsal, continuous backup, Kubernetes manifests
 observability/  Grafana dashboard and alert rules
 fixtures/       a synthetic statement with planted errors and its answer key
 docs/           architecture, decisions, accounting, runbooks, benchmarks, case study

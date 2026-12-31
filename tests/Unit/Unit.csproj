@@ -9,5 +9,6 @@
     <ProjectReference Include="../../src/Payments/Payments.csproj" />
     <ProjectReference Include="../../src/Settlement/Settlement.csproj" />
     <ProjectReference Include="../../src/Reconciliation/Reconciliation.csproj" />
+    <ProjectReference Include="../../src/Composition/Composition.csproj" />
   </ItemGroup>
 </Project>

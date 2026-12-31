@@ -528,7 +528,8 @@
         "tags": [
           "Merchant"
         ],
-        "summary": "Change the notification URL (allowlisted hosts only)",
+        "summary": "Change the notification URL",
+        "description": "Which addresses are allowed depends on the installation: a fixed list, or any https address on the public internet.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -540,8 +541,136 @@
           "required": true
         },
         "responses": {
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/merchant/webhook/secret/rotate": {
+      "post": {
+        "tags": [
+          "Merchant"
+        ],
+        "summary": "Replace the signing secret",
+        "description": "Until the overlap is over (a day, unless overlap_minutes says otherwise), every notification is signed with both secrets.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RotateRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/merchant/webhook/test": {
+      "post": {
+        "tags": [
+          "Merchant"
+        ],
+        "summary": "Send a test notification",
+        "description": "At most ten a minute.",
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/merchant/webhook/deliveries": {
+      "get": {
+        "tags": [
+          "Merchant"
+        ],
+        "summary": "List recent notifications and what your receiver answered",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MerchantDelivery"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -679,7 +808,7 @@
         "tags": [
           "Merchants"
         ],
-        "summary": "List merchants with their payable balance",
+        "summary": "List merchants with what we owe them and what they owe us",
         "responses": {
           "200": {
             "description": "OK",
@@ -714,6 +843,58 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/admin/merchants/{id}/receivable-limit": {
+      "put": {
+        "tags": [
+          "Merchants"
+        ],
+        "summary": "Decide how much a merchant may owe us",
+        "description": "A refund of a payment that was already paid out is covered by what we still owe the merchant plus this limit.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceivableLimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -1790,6 +1971,215 @@
           }
         }
       }
+    },
+    "/v1/session/options": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Read which ways to sign in there are",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/start": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Go to the sign-in page of the company",
+        "description": "Comes back to returnTo, a path of the console, with a session cookie.",
+        "parameters": [
+          {
+            "name": "returnTo",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/end": {
+      "post": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "End this session",
+        "description": "Send the browser to provider_sign_out_url as well, if there is one. Works for a session that has already run out, because the one at the provider may not have.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/staff": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "List everyone who has signed in with a company account",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffMember"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/staff/{id}/disable": {
+      "post": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Lock a person out and end their sessions at once",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/staff/{id}/enable": {
+      "post": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Let a person sign in again",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2222,6 +2612,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "recovered_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gross_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
           "payout_ref": {
             "type": "string"
           },
@@ -2345,6 +2743,14 @@
             "format": "int32"
           },
           "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recovered_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gross_minor": {
             "type": "integer",
             "format": "int64"
           },
@@ -3086,6 +3492,60 @@
         },
         "additionalProperties": false
       },
+      "MerchantDelivery": {
+        "required": [
+          "event_id",
+          "event_type",
+          "status",
+          "tries",
+          "last_status",
+          "last_error",
+          "created_at",
+          "delivered_at"
+        ],
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "last_status": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "last_error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivered_at": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "MerchantRow": {
         "type": "object",
         "properties": {
@@ -3120,6 +3580,14 @@
           "payable_account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "receivable_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "receivable_limit_minor": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -3175,9 +3643,26 @@
             "type": "integer",
             "format": "int64"
           },
+          "settlements_unfunded": {
+            "type": "integer",
+            "format": "int64"
+          },
           "oldest_settlement_seconds": {
             "type": "number",
             "format": "double"
+          },
+          "backup_receiving": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "backup_lag_bytes": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -3355,6 +3840,23 @@
         },
         "additionalProperties": false
       },
+      "ReceivableLimitRequest": {
+        "required": [
+          "limit_minor",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "limit_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Refund": {
         "type": "object",
         "properties": {
@@ -3392,6 +3894,9 @@
               "null",
               "string"
             ]
+          },
+          "after_payout": {
+            "type": "boolean"
           },
           "created_at": {
             "type": "string",
@@ -3471,6 +3976,29 @@
         },
         "additionalProperties": false
       },
+      "SessionOptions": {
+        "required": [
+          "single_sign_on",
+          "staff_keys",
+          "sandbox"
+        ],
+        "type": "object",
+        "properties": {
+          "single_sign_on": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "staff_keys": {
+            "type": "boolean"
+          },
+          "sandbox": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "SettlementDetail": {
         "required": [
           "batch",
@@ -3510,6 +4038,8 @@
           "cutoff",
           "item_count",
           "amount_minor",
+          "gross_minor",
+          "recovered_minor",
           "items"
         ],
         "type": "object",
@@ -3526,11 +4056,66 @@
             "type": "integer",
             "format": "int64"
           },
+          "gross_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recovered_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
           "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BatchItem"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SignedOut": {
+        "required": [
+          "provider_sign_out_url"
+        ],
+        "type": "object",
+        "properties": {
+          "provider_sign_out_url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StaffMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_sign_in_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disabled_at": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "open_sessions": {
+            "type": "integer",
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -3588,7 +4173,9 @@
         "required": [
           "url",
           "secret",
-          "secret_version"
+          "secret_version",
+          "previous_secret",
+          "previous_until"
         ],
         "type": "object",
         "properties": {
@@ -3604,6 +4191,32 @@
           "secret_version": {
             "type": "integer",
             "format": "int32"
+          },
+          "previous_secret": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "previous_until": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebhookTest": {
+        "required": [
+          "event_id"
+        ],
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false

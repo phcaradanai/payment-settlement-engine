@@ -30,6 +30,9 @@ public static class Outbox
 public sealed record Actor(string Name, string Role, Guid? MerchantId = null, string? RequestId = null)
 {
     public static readonly Actor System = new("system", "system");
+
+    /// <summary>For the four-eyes rules. API keys can be named with capital letters, and names from the company's sign-in never have any.</summary>
+    public bool Is(string name) => string.Equals(Name, name, StringComparison.OrdinalIgnoreCase);
 }
 
 public static class Audit

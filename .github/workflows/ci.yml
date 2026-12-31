@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix: { suite: [test, integration] }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
       - run: make ${{ matrix.suite }}
 
   web:
@@ -22,20 +23,34 @@ jobs:
     timeout-minutes: 10
     defaults: { run: { working-directory: web } }
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npm run build
       - run: npm audit --audit-level=high
+
+  # Each on its own copy of the system: run like production, and lose the database.
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { drill: [production-drill, pitr-drill] }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      - run: make ${{ matrix.drill }}
 
   # The whole system from nothing, then every demo, the restore drill and the browser tests against it.
   system:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with: { node-version: 24 }
       - run: make up
       - run: make seed
@@ -49,7 +64,7 @@ jobs:
       - name: Logs of a failed run
         if: failure()
         run: docker compose --env-file .env -f deploy/compose/compose.yml logs --no-color --tail 300
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         if: always()
         with:
           name: evidence
