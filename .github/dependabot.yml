@@ -1,8 +1,29 @@
 # Versions, images and actions are pinned, so somebody has to move them. One pull request per kind and month; security fixes come at once.
+# Major versions are left out: they change behaviour, and a new PostgreSQL cannot read the old one's files. They are work of their own, not a button.
 version: 2
 updates:
-  - { package-ecosystem: nuget, directory: /, schedule: { interval: monthly }, groups: { nuget: { patterns: ["*"] } } }
-  - { package-ecosystem: npm, directories: [/web, /tests/E2E], schedule: { interval: monthly }, groups: { npm: { patterns: ["*"] } } }
-  - { package-ecosystem: docker, directories: [/deploy/compose, /deploy/k8s], schedule: { interval: monthly }, groups: { images: { patterns: ["*"] } } }
-  - { package-ecosystem: docker-compose, directories: [/deploy/compose, /deploy/production], schedule: { interval: monthly }, groups: { compose: { patterns: ["*"] } } }
-  - { package-ecosystem: github-actions, directory: /, schedule: { interval: monthly }, groups: { actions: { patterns: ["*"] } } }
+  - package-ecosystem: nuget
+    directory: /
+    schedule: { interval: monthly }
+    groups: { nuget: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: npm
+    directories: [/web, /tests/E2E]
+    schedule: { interval: monthly }
+    groups: { npm: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: docker
+    directories: [/deploy/compose, /deploy/k8s]
+    schedule: { interval: monthly }
+    groups: { images: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: docker-compose
+    directories: [/deploy/compose, /deploy/production]
+    schedule: { interval: monthly }
+    groups: { compose: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
