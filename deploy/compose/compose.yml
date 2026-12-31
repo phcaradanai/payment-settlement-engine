@@ -44,7 +44,7 @@ x-personas: &personas
 
 services:
   db:
-    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     restart: unless-stopped
     command: >-
       postgres -c max_connections=200 -c shared_buffers=512MB -c effective_cache_size=1GB -c max_wal_size=2GB
@@ -65,13 +65,13 @@ services:
 
   # A new volume belongs to root, and Kafka runs as an unprivileged user.
   kafka-volume:
-    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint: ["chown", "1000:1000", "/data"]
     network_mode: none
     volumes: ["kafka:/data"]
 
   kafka:
-    image: apache/kafka-native:4.1.0@sha256:9a9d16e608944f8f7d30c75c5a5fec0d59f44893f27536b4f0cd6f19ae09164d
+    image: apache/kafka-native:4.4.0@sha256:11fde816adf384402de9f3e57aeaf2c3722ba0671610247817688d07441714b4
     restart: unless-stopped
     depends_on: { kafka-volume: { condition: service_completed_successfully } }
     environment:
@@ -187,7 +187,7 @@ services:
 
   # A second, empty database server for the restore drill. Its data lives in memory and disappears with it.
   db-restore:
-    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     profiles: [drill]
     environment:
       POSTGRES_PASSWORD: ${PSE_DB_ADMIN_PASSWORD}

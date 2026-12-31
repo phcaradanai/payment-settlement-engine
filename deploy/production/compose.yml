@@ -36,7 +36,7 @@ services:
     volumes: ["made:/made"]
 
   db:
-    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint: ["sh", "-c"]
     # PostgreSQL insists on owning its private key.
     command:
@@ -112,7 +112,7 @@ services:
     depends_on: { db: { condition: service_healthy } }
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.6@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
+    image: quay.io/keycloak/keycloak:26.8@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
     command: start --import-realm --http-enabled=true --proxy-headers=xforwarded --hostname=https://login.pse.test --db=dev-file --health-enabled=true
     environment: { JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m" }
     entrypoint: ["bash", "-c", "export KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /made/secrets/admin-password) && mkdir -p /opt/keycloak/data/import && cp /made/secrets/pse-realm.json /opt/keycloak/data/import/ && exec /opt/keycloak/bin/kc.sh \"$$@\"", "kc"]
