@@ -71,7 +71,7 @@ services:
     volumes: ["kafka:/data"]
 
   kafka:
-    image: apache/kafka-native:4.1.0@sha256:9a9d16e608944f8f7d30c75c5a5fec0d59f44893f27536b4f0cd6f19ae09164d
+    image: apache/kafka-native:4.4.0@sha256:11fde816adf384402de9f3e57aeaf2c3722ba0671610247817688d07441714b4
     restart: unless-stopped
     depends_on: { kafka-volume: { condition: service_completed_successfully } }
     environment:
