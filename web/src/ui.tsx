@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ApiError, type Role, type Session } from './api';
+import { icons } from './icons';
+import { setStage } from './stage';
 
 // ---- Routing: the address bar is the only state, so every view can be linked ----
 export const go = (path: string) => {
@@ -36,11 +38,6 @@ export function useArrival(ready: boolean) {
 }
 export function Link({ to, children, className, current, describedBy }: { to: string; children: ReactNode; className?: string; current?: boolean; describedBy?: string }) {
   return <a href={to} className={className} aria-current={current ? 'page' : undefined} aria-describedby={describedBy} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{children}</a>;
-}
-/** A table row that opens what its link opens. The link stays for the keyboard; the row is a bigger target for the pointer. */
-export function Row({ to, className = '', children }: { to: string; className?: string; children: ReactNode }) {
-  const open = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('a, button, input, select, label') && !getSelection()?.toString()) go(to); };
-  return <tr className={`opens ${className}`} onClick={open}>{children}</tr>;
 }
 
 export const SessionContext = createContext<Session>(null!);
@@ -101,6 +98,8 @@ export const forgetKey = (intention: string) => keys.delete(intention);
 export const money = (minor: number) => `${minor < 0 ? '\u2212' : ''}${Math.floor(Math.abs(minor) / 100).toLocaleString('en-US')}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
 export const parseMoney = (text: string) => { const m = /^\s*(\d{1,8})(?:\.(\d{1,2}))?\s*$/.exec(text.replaceAll(',', '')); return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null; };
 export const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+/** In a list the hour says enough about today, and the day about everything before. What is opened gives the full time. */
+export const when = (iso: string) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB');
 export const short = (id: string) => id.slice(-8);
 export const words = (code: string) => { const s = code.replaceAll('_', ' ').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
@@ -148,10 +147,40 @@ export function Steps({ label, steps, children }: { label: string; steps: [name:
 }
 
 // ---- Page frame ----
-/** The top of a page: its name, how things stand, and what to do about it. The rest of the band is left to the town. */
-export const Hero = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => (
-  <div className="hero"><div className="say"><h1>{title}</h1>{children && <p>{children}</p>}{action && <div className="row">{action}</div>}</div><div className="view" data-view aria-hidden="true" /></div>
+/** The top of a page: its name, how things stand, and what to do about it. */
+export const Say = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => (
+  <div className="say"><h1>{title}</h1>{children && <p>{children}</p>}{action && <div className="row">{action}</div>}</div>
 );
+/** What the panels leave free. The town turns so that what matters lies here. */
+export const View = ({ children }: { children?: ReactNode }) => (
+  <div className="view"><div className="open" data-view aria-hidden="true" />{children}<p className="synthetic">Simulated data. No real money.</p></div>
+);
+/** The top of something that was opened: its name, and the way back. */
+export const Top = ({ id, name, to, back }: { id: string; name: ReactNode; to: string; back: string }) => (
+  <div className="title top"><h2 id={id}>{name}</h2><a href={to} className="close" aria-label={back} title={back} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{icons.close}</a></div>
+);
+
+// ---- Lists and choices ----
+/** One thing in a list. The link stays for the keyboard; the whole row is the target for the pointer. `place` lights up its building in the town. */
+export function Item({ to, name, note, end, mark = 'idle', current, place, children }: { to?: string; name: ReactNode; note?: ReactNode; end?: ReactNode; mark?: string; current?: boolean; place?: string; children?: ReactNode }) {
+  const open = (e: MouseEvent) => { if (to && !(e.target as HTMLElement).closest('a, button, input, select, label') && !getSelection()?.toString()) go(to); };
+  const point = (over: boolean) => { if (place) setStage({ point: over ? place : '' }); };
+  const tone = tones[mark] ?? (mark in icons ? mark : 'idle');
+  return (
+    <li className={`item ${to ? 'opens' : ''} ${current ? 'selected' : ''}`} onClick={open} onPointerEnter={() => point(true)} onPointerLeave={() => point(false)}>
+      <span className={`mark ${tone}`} aria-hidden="true">{icons[tone]}</span>
+      <span className="what">{to ? <Link to={to} current={current}>{name}</Link> : <span>{name}</span>}{note && <span className="caption">{note}</span>}</span>
+      <span className="end">{end}</span>
+      {children && <div className="more">{children}</div>}
+    </li>
+  );
+}
+export const Items = ({ label, children }: { label: string; children: ReactNode }) => <ul className="items" aria-label={label}>{children}</ul>;
+/** One out of a few, all of them in sight. */
+export function Choice({ label, value, options, onChange }: { label: string; value: string; options: [value: string, name: string][]; onChange: (value: string) => void }) {
+  const name = useId();
+  return <fieldset><legend className="hidden">{label}</legend><div className="choice">{options.map(([v, text]) => <label key={v}><input type="radio" name={name} checked={v === value} onChange={() => onChange(v)} /><span>{text}</span></label>)}</div></fieldset>;
+}
 
 // ---- Small pieces ----
 /** Lists are live, so they stay short until someone asks for more. What is left out is always said. */

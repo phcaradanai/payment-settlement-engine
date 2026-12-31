@@ -1,5 +1,5 @@
 import '@fontsource-variable/anuphan';
-import '@fontsource/kodchasan/600.css';
+import '@fontsource-variable/mona-sans/wdth.css';
 import './styles.css';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,7 +8,7 @@ import { icons } from './icons';
 import { SharedContext, type Shared } from './shared';
 import { applyTheme, nobodysMoney, pilesOf, pilesOfPayment, setLive, setStage, stage, useFocus, useStage } from './stage';
 import { Backdrop } from './Backdrop';
-import { Link, SessionContext, clock, go, useLive, useLocation, words } from './ui';
+import { Link, SessionContext, View, clock, go, useLive, useLocation, words } from './ui';
 import { LedgerPage } from './pages/Ledger';
 import { OperationsPage } from './pages/Operations';
 import { PaymentsPage } from './pages/Payments';
@@ -50,23 +50,24 @@ function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   };
   return (
     <main className="signin">
-      <div className="intro">
-        <h1>Settlement Lab</h1>
-        <p>Follow every baht from the customer's card to the merchant's bank account. A payment processor with real double-entry books, and made-up money.</p>
-      </div>
-      <section aria-labelledby="who" className="sheet door">
-        <h2 id="who">Choose who you are</h2>
-        {personas.length > 0 && <ul className="personas" onMouseLeave={() => setLook([])}>{personas.map(p => (
-          <li key={p.token}><button onClick={() => void enter(p.token)} onMouseEnter={() => setLook(places(p))} onFocus={() => setLook(places(p))}><strong>{p.name}</strong><span>{duties[p.role]}</span></button></li>
-        ))}</ul>}
+      <section aria-labelledby="who" className="panel">
+        <div className="say">
+          <h1>Settlement Lab</h1>
+          <p>Follow every baht from the customer's card to the merchant's bank account. A payment processor with real double-entry books, and made-up money.</p>
+        </div>
+        <section>
+          <h2 id="who">Choose who you are</h2>
+          {personas.length > 0 && <ul className="personas" onMouseLeave={() => setLook([])}>{personas.map(p => (
+            <li key={p.token}><button onClick={() => void enter(p.token)} onMouseEnter={() => setLook(places(p))} onFocus={() => setLook(places(p))}><span className={`mark ${p.role === 'merchant' ? 'owe' : ''}`}>{icons[p.role === 'merchant' ? 'shop' : p.role]}</span><span><strong>{p.name}</strong><span className="duty">{duties[p.role]}</span></span>{icons.on}</button></li>
+          ))}</ul>}
+        </section>
         <form onSubmit={e => { e.preventDefault(); void enter(token); }}>
           <label>Or paste an API key<input value={token} autoComplete="off" spellCheck={false} onChange={e => setToken(e.target.value.trim())} /></label>
           <button disabled={!token}>Sign in</button>
         </form>
         {error && <p className="note bad" role="alert">{error}</p>}
       </section>
-      <div className="view" data-view aria-hidden="true" />
-      <p className="caption example">The town shows one payment of 100.00 baht. We hold 100.00 at the card provider. Of that, 97.00 belongs to Mango Stall and 3.00 is our fee.</p>
+      <View><p className="chip">This is one payment of 100.00 baht. On the left, what we hold: 100.00 at the card provider. On the right, whom it belongs to: 97.00 to Mango Stall, and 3.00 is our fee.</p></View>
     </main>
   );
 }
@@ -111,7 +112,7 @@ function Staff({ session, page, path, onLeave }: { session: Session; page: strin
   const counts = waiting(session.role, summary.data, adjustments.data?.filter(a => a.status === 'PROPOSED').length ?? 0);
   return (
     <SharedContext.Provider value={{ status, accounts, summary, adjustments }}>
-      <Bar session={session} page={page} counts={counts} onLeave={onLeave}><Books data={status.data} error={status.error} /></Bar>
+      <Rail session={session} page={page} counts={counts} onLeave={onLeave} />
       <main key={page} data-page={page}>
         {page === 'payments' && <PaymentsPage id={path[1]} />}
         {page === 'ledger' && <LedgerPage account={path[1]} />}
@@ -119,15 +120,16 @@ function Staff({ session, page, path, onLeave }: { session: Session; page: strin
         {page === 'reconciliation' && <ReconciliationPage />}
         {page === 'operations' && <OperationsPage />}
       </main>
+      <Books data={status.data} error={status.error} />
     </SharedContext.Provider>
   );
 }
 
-function Bar({ session, page, counts = {}, onLeave, children }: { session: Session; page: string; counts?: Record<string, [number, string]>; onLeave: () => void; children?: React.ReactNode }) {
+function Rail({ session, page, counts = {}, onLeave }: { session: Session; page: string; counts?: Record<string, [number, string]>; onLeave: () => void }) {
   const pages = sections(session.role);
   return (
-    <header className="bar">
-      <Link to={`/${pages[0]}`} className="brand">Settlement Lab</Link>
+    <header className="rail">
+      <a href={`/${pages[0]}`} className="brand" title="Settlement Lab" aria-label="Settlement Lab" onClick={e => { e.preventDefault(); go(`/${pages[0]}`); }}><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 13A10 10 0 0 1 13 3h5v34h-5A10 10 0 0 1 3 27Z" fill="#6fb0ff" /><path d="M22 3h5a10 10 0 0 1 10 10v14a10 10 0 0 1-10 10h-5Z" fill="#ffc64f" /></svg></a>
       {pages.length > 1 && <nav aria-label="Sections">{pages.map(p => {
         const [n, what] = counts[p] ?? [0, ''];
         return (
@@ -138,8 +140,7 @@ function Bar({ session, page, counts = {}, onLeave, children }: { session: Sessi
           </span>
         );
       })}</nav>}
-      {children}
-      <div className="tools">
+      <div className="me">
         <div className="who"><strong>{session.name}</strong><span>{words(session.role)}</span></div>
         <ThemeButton />
         <button className="round" aria-label="Sign out" title="Sign out" onClick={onLeave}>{icons.leave}</button>
@@ -163,9 +164,8 @@ function App() {
     <SessionContext.Provider value={session}>
       <div className="app">
         {session.role === 'merchant'
-          ? <><Bar session={session} page={page} onLeave={leave} /><main data-page="shop"><PaymentsPage id={path[1]} /></main></>
+          ? <><Rail session={session} page={page} onLeave={leave} /><main data-page="shop"><PaymentsPage id={path[1]} /></main></>
           : <Staff key={session.token} session={session} page={page} path={path} onLeave={leave} />}
-        <p className="synthetic">Simulated data. No real money.</p>
       </div>
     </SessionContext.Provider>
   );

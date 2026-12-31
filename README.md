@@ -4,7 +4,7 @@ A simulated payment system with a double-entry ledger, refunds, merchant settlem
 
 > **Lab project.** Every payment, merchant and statement is synthetic. It moves no real money, handles no card data, connects to no real gateway, and claims no compliance with any standard.
 
-![The ledger page. On the left, accounts and journals drawn around a centre line: debits to the left, credits to the right. On the right, a small 3D town at night split by the same line, with piles of blue coins for the money we hold and mango coins for the merchants and fees it belongs to](docs/images/ledger.png)
+![The ledger page. The window shows a 3D town on endless ground, split by a white line: blue on the left for the money we hold, mango on the right for the merchants and fees it belongs to, with piles of coins beside each building. In front of it, a white panel lists the accounts and journals around the same kind of line, debits to the left and credits to the right](docs/images/ledger.png)
 
 ## What it does
 
@@ -12,7 +12,7 @@ A simulated payment system with a double-entry ledger, refunds, merchant settlem
 - **Ledger:** every movement of money is a balanced, append-only journal. PostgreSQL enforces that, not the application.
 - **Settlement:** merchants are paid in batches that one person prepares and another approves, only from money that has arrived.
 - **Reconciliation:** imports the provider's CSV statement, matches it line by line and opens a case for every disagreement. It never adjusts the books by itself. Where a person has to, [a second one approves it](docs/adr/0007-corrections.md), and neither can take money that a payment still needs.
-- **Console:** a [till for merchants](docs/images/payment.png) that shows how far each payment's money has come, a ledger explorer that can replay the books journal by journal, [settlement](docs/images/settlement.png), [reconciliation](docs/images/reconciliation.png) and [operations](docs/images/operations.png). The town behind it is drawn from the account balances and only illustrates them: every number is also on the page, which works the same without WebGL.
+- **Console:** a [till for merchants](docs/images/payment.png) that shows how far each payment's money has come, a ledger explorer that can replay the books journal by journal, [settlement](docs/images/settlement.png), [reconciliation](docs/images/reconciliation.png) and [operations](docs/images/operations.png). The town around it is drawn from the account balances and only illustrates them: every number is also on the page, which works the same without WebGL. Where the processor has to draw, the town is simpler and drawn only when something changed.
 
 ## Run it in five minutes
 

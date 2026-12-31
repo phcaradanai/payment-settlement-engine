@@ -40,6 +40,8 @@ export class Kit {
   private parts = new Map<Material, BufferGeometry[]>();
   add(geometry: BufferGeometry, material: Material, x = 0, y = 0, z = 0, turn: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1]) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    // A gable has edges. Without this its light would run around them as on a pipe.
+    if (geometry instanceof CylinderGeometry && geometry.parameters.radialSegments === 3) g.computeVertexNormals();
     g.applyMatrix4(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(...turn)), new Vector3(...scale)));
     const list = this.parts.get(material);
     if (list) list.push(g); else this.parts.set(material, [g]);

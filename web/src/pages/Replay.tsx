@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { get, type Account, type Journal } from '../api';
+import { icons } from '../icons';
 import { pilesOf, setPast } from '../stage';
 import { money, time, useAction, words } from '../ui';
 
@@ -36,8 +37,8 @@ async function load(): Promise<Past> {
   }
 }
 
-/** `children` is what stands here while nothing is played. `onStand` hears which books are shown, and nothing once it is today again. */
-export function Replay({ children, onStand }: { children: ReactNode; onStand: (then?: Then) => void }) {
+/** `said` and `children` stand here while nothing is played. `onStand` hears which books are shown, and nothing once it is today again. */
+export function Replay({ said, children, onStand }: { said: ReactNode; children: ReactNode; onStand: (then?: Then) => void }) {
   const [past, setPastBooks] = useState<Past>();
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -51,22 +52,32 @@ export function Replay({ children, onStand }: { children: ReactNode; onStand: (t
     setPast(pilesOf(accounts), past.most);
     onStand({ accounts, widest: past.widest, when: j ? `after journal ${j.seq}` : first });
   }, [past, at]);
-  useEffect(() => () => setPast(null), []);
+  useEffect(() => () => { setPast(null); onStand(); }, []);
   useEffect(() => {
     if (!playing) return;
     if (at >= last) { setPlaying(false); return; }
     const next = setTimeout(() => setAt(at + 1), at === 0 ? 900 : Math.min(750, Math.max(110, 45_000 / last)));
     return () => clearTimeout(next);
   }, [playing, at, last]);
-  if (!past) return <>{children}<button className="plain" disabled={busy} onClick={() => void run(async () => { const p = await load(); if (p.journals.length === 0) return 'Nothing has been posted yet.'; setPastBooks(p); setAt(0); setPlaying(true); })}>Replay the books</button>{note}</>;
+  const start = () => run(async () => { const p = await load(); if (p.journals.length === 0) return 'Nothing has been posted yet.'; setPastBooks(p); setAt(0); setPlaying(true); });
+  if (!past) return (
+    <div className="player">
+      <button className="round" aria-label="Replay the books" title="Replay the books" disabled={busy} onClick={() => void start()}>{icons.play}</button>
+      <div><strong>Replay the books</strong>{said}</div>
+      {children}
+      {note}
+    </div>
+  );
+  const verb = playing ? 'Pause' : at >= last ? 'Play again' : 'Play';
   return (
-    <section className="replay" aria-label="Replay of the books">
-      <div className="then">
-        {j ? <><strong>{words(j.purpose)}, {money(j.total_minor)}</strong><span className="caption">Journal {j.seq}, {time(j.created_at)}. The accounts are shown as they stood then.</span></>
-          : <><strong>{first[0]!.toUpperCase() + first.slice(1)}</strong><span className="caption">The accounts are shown as they stood then.</span></>}
+    <section className="player" aria-label="Replay of the books">
+      <button className="round" aria-label={verb} title={verb} onClick={() => { if (at >= last) setAt(0); setPlaying(!playing); }}>{playing ? icons.pause : icons.play}</button>
+      <div>
+        {j ? <><strong>{words(j.purpose)}, {money(j.total_minor)}</strong><span className="caption">Journal {j.seq}, {time(j.created_at)}</span></>
+          : <strong>{first[0]!.toUpperCase() + first.slice(1)}</strong>}
+        <input type="range" min={0} max={last} value={at} aria-label="Journal to go back to" aria-valuetext={j ? `Journal ${j.seq}, ${words(j.purpose)}, ${money(j.total_minor)} baht` : 'Before the first one'} onPointerDown={() => setPlaying(false)} onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
       </div>
-      <input type="range" min={0} max={last} value={at} aria-label="Journal to go back to" aria-valuetext={j ? `Journal ${j.seq}, ${words(j.purpose)}, ${money(j.total_minor)} baht` : 'Before the first one'} onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
-      <div className="row"><button onClick={() => { if (at >= last) setAt(0); setPlaying(!playing); }}>{playing ? 'Pause' : at >= last ? 'Play again' : 'Play'}</button><button className="plain" onClick={() => { setPlaying(false); setPastBooks(undefined); setPast(null); onStand(); }}>Back to now</button></div>
+      <button className="plain" onClick={() => { setPlaying(false); setPastBooks(undefined); setPast(null); onStand(); }}>Back to now</button>
     </section>
   );
 }

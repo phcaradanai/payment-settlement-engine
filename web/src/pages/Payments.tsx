@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, get, post, type Journal, type Merchant, type Page, type Payment, type PaymentDetail } from '../api';
+import { icons } from '../icons';
 import { useShared } from '../shared';
 import { nobodysMoney, pilesOfPayment, setStage, useFocus } from '../stage';
-import { Empty, Hero, Link, Load, Row, SessionContext, Status, Steps, Table, checked, forgetKey, go, keyFor, money, parseMoney, short, stateName, time, useAction, useFilter, useLive, useMore, useRole, words, type StepState } from '../ui';
+import { Choice, Empty, Item, Items, Link, Load, Say, SessionContext, Status, Steps, Top, View, checked, forgetKey, go, keyFor, money, parseMoney, short, stateName, time, useAction, useFilter, useLive, useMore, useRole, words, type StepState, when } from '../ui';
 import { Journals } from './Journals';
 
 const scenarios: [string, string][] = [
@@ -27,36 +28,31 @@ export function PaymentsPage({ id }: { id?: string }) {
   useEffect(() => { if (merchant && !id) setStage({ piles: pilesOfPayment(nobodysMoney, { key: 'mine', name: shop }, false), most: 0, about: '' }); }, [merchant, id, shop]);
   return (
     <>
-      <Hero title="Payments" action={!!waiting && <Link to="/operations#unresolved">Look at what is waiting</Link>}>
-        {merchant ? 'Take a payment, refund it, and see how far its money has come.'
-          : waiting === undefined ? undefined : waiting === 0 ? 'The provider has answered every call.' : `${waiting === 1 ? 'One call is' : `${waiting} calls are`} still without an answer from the provider or the bank.`}
-      </Hero>
-      <div className={id ? 'split open' : 'split'}>
-        {merchant && <Checkout onDone={list.refresh} />}
-        <section aria-labelledby="list" className="sheet list">
-          <div className="title"><h2 id="list">{merchant ? 'Your payments' : 'All payments'}</h2>
-            <div className="row filters"><label className="inline">Order starts with<input type="search" value={search} maxLength={100} onChange={e => setSearch(e.target.value)} /></label>
-            <label className="inline">Show<select value={status} onChange={e => setStatus(e.target.value)}><option value="">everything</option>{['CREATED', 'AUTH_PENDING', 'AUTHORIZED', 'CAPTURE_PENDING', 'CAPTURED', 'VOID_PENDING', 'VOIDED', 'FAILED'].map(s => <option key={s} value={s}>{stateName(s)}</option>)}</select></label></div>
-          </div>
+      <div className="panel">
+        <Say title="Payments" action={!!waiting && <Link to="/operations#unresolved">Look at what is waiting</Link>}>
+          {merchant ? 'Take a payment, refund it, and see how far its money has come.'
+            : waiting === undefined ? undefined : waiting === 0 ? 'The provider has answered every call.' : `${waiting === 1 ? 'One call is' : `${waiting} calls are`} still without an answer from the provider or the bank.`}
+        </Say>
+        {merchant && <Checkout shop={shop} onDone={list.refresh} />}
+        <section aria-labelledby="list">
+          <h2 id="list">{merchant ? 'Your payments' : 'All payments'}</h2>
+          <label className="search"><span className="hidden">Order starts with</span>{icons.search}<input type="search" placeholder="Order starts with" value={search} maxLength={100} onChange={e => setSearch(e.target.value)} /></label>
+          <Choice label="State" value={status} onChange={setStatus} options={[['', 'Everything'], ...['CREATED', 'AUTHORIZED', 'CAPTURED', 'CAPTURE_PENDING', 'AUTH_PENDING', 'VOID_PENDING', 'VOIDED', 'FAILED'].map((s): [string, string] => [s, stateName(s)])]} />
           <Load state={list}>
             {list.data?.items.length === 0 ? <Empty>{status || search ? <>No payments match. <button className="link" onClick={() => go(location.pathname)}>Show all of them</button></> : merchant ? 'No payments here yet. Create one above.' : 'No payments yet. A merchant has to create one.'}</Empty> : (
-              <Table label="Payments" minor={id ? [] : merchant ? [3, 5] : [2, 4, 6]} head={id ? ['Order', ['Amount', 'num'], 'State'] : ['Order', ...(merchant ? [] : ['Merchant']), ['Amount', 'num'], ['Refunded', 'num'], 'State', 'Created']}>
+              <Items label="Payments">
                 {list.data?.items.map(p => (
-                  <Row key={p.id} to={`/payments/${p.id}${filters}`} className={p.id === id ? 'selected' : ''}>
-                    <td><Link to={`/payments/${p.id}${filters}`} current={p.id === id}>{p.reference}</Link></td>
-                    {!id && !merchant && <td>{nameOf(p.merchant_id)}</td>}
-                    <td className="num">{money(p.amount_minor)}</td>
-                    {!id && <td className="num">{p.refunded_minor > 0 && money(p.refunded_minor)}</td>}
-                    <td><Status value={p.status} /></td>{!id && <td>{time(p.created_at)}</td>}
-                  </Row>
+                  <Item key={p.id} to={`/payments/${p.id}${filters}`} current={p.id === id} mark={p.status} place={merchant ? undefined : `m-${p.merchant_id}`} name={p.reference} note={<>{!merchant && nameOf(p.merchant_id) && `${nameOf(p.merchant_id)}, `}{when(p.created_at)}</>}
+                    end={<><span className="amount">{money(p.amount_minor)}</span><Status value={p.status} label={p.refunded_minor > 0 ? `${money(p.refunded_minor)} refunded` : undefined} /></>} />
                 ))}
-              </Table>
+              </Items>
             )}
             {more(list.data?.items.length, 'Search by order to find older ones.')}
           </Load>
         </section>
-        {id && <Detail key={id} id={id} base={base} merchant={merchant} nameOf={nameOf} onChange={list.refresh} />}
       </div>
+      {id && <Detail key={id} id={id} base={base} merchant={merchant} nameOf={nameOf} onChange={list.refresh} />}
+      <View />
     </>
   );
 }
@@ -82,7 +78,10 @@ function Way({ d: { payment: p, payout }, staff }: { d: PaymentDetail; staff: bo
   return say(steps('done', 'done', 'done', 'done', 'busy'), <>{payout.status === 'OPEN' ? 'It is in a settlement that someone still has to approve.' : 'The payout is on its way to the bank.'} {staff && <Link to={`/settlement/${payout.batch_id}`}>Open settlement</Link>}</>);
 }
 
-function Checkout({ onDone }: { onDone: () => void }) {
+/** What each shop of the sandbox sells, so that an order takes one press. */
+const menus: [RegExp, [string, number][]][] = [[/mango/i, [['Mango sticky rice', 120], ['Mango smoothie', 85], ['Iced tea', 45]]], [/noodle/i, [['Boat noodles', 60], ['Tom yum noodles', 95], ['Dumplings', 70]]], [/book/i, [['Paperback', 285], ['Notebook', 120], ['Atlas', 1450]]]];
+
+function Checkout({ shop, onDone }: { shop: string; onDone: () => void }) {
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState('');
   const [scenario, setScenario] = useState('');
@@ -98,13 +97,14 @@ function Checkout({ onDone }: { onDone: () => void }) {
     go(`/payments/${p.id}`);
   });
   return (
-    <section aria-labelledby="new" className="sheet till">
+    <section aria-labelledby="new">
       <h2 id="new">New payment</h2>
       <form className="fields" onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <label className="price">Amount in baht<input required inputMode="decimal" placeholder="0.00" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+        <label className="price full">Amount in baht<input required inputMode="decimal" placeholder="0.00" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+        <div className="menu full">{menus.find(([name]) => name.test(shop))?.[1].map(([what, baht]) => <button key={what} type="button" className="plain" onClick={() => { setReference(what); setAmount(baht.toFixed(2)); }}>{what} <span>{baht}</span></button>)}</div>
         <label>Order reference<input required maxLength={100} placeholder="Table 4, lunch" value={reference} onChange={e => setReference(e.target.value)} /></label>
         <label>The simulated provider should<select value={scenario} onChange={e => setScenario(e.target.value)}>{scenarios.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
-        <button disabled={busy}>Create payment</button>
+        <button className="large" disabled={busy}>Create payment</button>
       </form>
       {note}
     </section>
@@ -122,7 +122,7 @@ function Detail({ id, base, merchant, nameOf, onChange }: { id: string; base: st
   // A merchant may not read the ledger. The town shows them this payment alone.
   const mine = merchant && d ? pilesOfPayment(d.payment, { key: 'mine', name: shop }, d.payout?.status === 'PAID') : undefined;
   useEffect(() => { if (mine) setStage({ piles: mine, most: d!.payment.amount_minor, about: d!.payment.id }); }, [JSON.stringify(mine)]); // eslint-disable-line
-  if (!d) return <section className="sheet detail"><Load state={state}>{null}</Load></section>;
+  if (!d) return <section className="panel detail"><Load state={state}>{null}</Load></section>;
   const p = d.payment;
   const left = p.captured_minor - p.refunded_minor - p.refund_pending_minor;
   const act = (action: string, done: string, body: unknown = {}, detail = '') => run(async () => {
@@ -137,21 +137,22 @@ function Detail({ id, base, merchant, nameOf, onChange }: { id: string; base: st
     } catch (e) { if (e instanceof ApiError && e.status >= 400 && e.status < 500) forgetKey(intention); throw e; }
   });
   return (
-    <section aria-labelledby="detail" className="sheet detail">
-      <div className="title"><h2 id="detail">{p.reference}</h2><Link to={`/payments${location.search}`}>Close</Link></div>
-      <p className="headline"><span className="amount">{money(p.captured_minor || p.amount_minor)}</span> baht <Status value={p.status} />{p.refund_status !== 'NONE' && <span className="status idle">{words(p.refund_status)}</span>}</p>
-      <p className="caption">Created {time(p.created_at)}{!merchant && nameOf(p.merchant_id) && ` by ${nameOf(p.merchant_id)}`}</p>
+    <section aria-labelledby="detail" className="panel detail">
+      <Top id="detail" name={p.reference} to={`/payments${location.search}`} back="Close" />
+      <div className="headline"><span className="big">{money(p.captured_minor || p.amount_minor)}<small>baht</small></span>
+        <div className="row"><span className="pill"><Status value={p.status} /></span>{p.refund_status !== 'NONE' && <span className="pill">{words(p.refund_status)}</span>}<span className="caption">{!merchant && nameOf(p.merchant_id) && `${nameOf(p.merchant_id)}, `}{time(p.created_at)}</span></div>
+      </div>
       {p.last_error && <p className="note bad">{words(p.last_error)}</p>}
       <Way d={d} staff={!merchant} />
       {merchant && (
         <div className="row actions">
-          {p.status === 'CREATED' && <button disabled={busy} onClick={() => void act('authorize', 'Authorized.')}>Authorize</button>}
-          {p.status === 'AUTHORIZED' && <button disabled={busy} onClick={() => void act('capture', 'Captured.')}>Capture {money(p.authorized_minor)}</button>}
-          {(p.status === 'CREATED' || p.status === 'AUTHORIZED') && <button className="plain" disabled={busy} onClick={() => void act('void', 'Voided.')}>Void</button>}
+          {p.status === 'CREATED' && <button className="large" disabled={busy} onClick={() => void act('authorize', 'Authorized.')}>Authorize</button>}
+          {p.status === 'AUTHORIZED' && <button className="large" disabled={busy} onClick={() => void act('capture', 'Captured.')}>Capture {money(p.authorized_minor)}</button>}
+          {(p.status === 'CREATED' || p.status === 'AUTHORIZED') && <button className="plain large" disabled={busy} onClick={() => void act('void', 'Voided.')}>Void</button>}
           {p.status === 'CAPTURED' && left > 0 && d.payout && <p className="caption">{d.payout.status === 'PAID' ? 'It can no longer be refunded here, because the money has been paid out to you.' : 'It cannot be refunded while it is in a settlement.'}</p>}
           {p.status === 'CAPTURED' && left > 0 && !d.payout && (
             <form className="row" onSubmit={e => { e.preventDefault(); const amount = refund ? parseMoney(refund) : left; void (amount ? act('refunds', 'Refunded.', { amount_minor: amount }, String(amount)).then(() => setRefund('')) : run(async () => { throw new Error('Enter an amount such as 20.00.'); })); }}>
-              <label className="inline">Refund<input inputMode="decimal" placeholder={money(left)} value={refund} onChange={e => setRefund(e.target.value)} aria-label="Refund amount in baht" /></label><button disabled={busy}>Refund</button>
+              <label className="inline">Refund<input inputMode="decimal" placeholder={money(left)} value={refund} onChange={e => setRefund(e.target.value)} aria-label="Refund amount in baht" /></label><button className="large" disabled={busy}>Refund</button>
             </form>
           )}
         </div>
@@ -165,13 +166,14 @@ function Detail({ id, base, merchant, nameOf, onChange }: { id: string; base: st
           <div className="total"><dt>{merchant ? 'You receive' : 'Merchant receives'}</dt><dd>{money(p.merchant_net_minor)}</dd></div>
         </dl>
       )}
-      {!merchant && (journals.data?.length ?? 0) > 0 && <><h3>Journals</h3><Journals rows={journals.data!} linked={false} /></>}
-      <h3>Provider calls</h3>
+      {!merchant && (journals.data?.length ?? 0) > 0 && <section><h3>Journals</h3><Journals rows={journals.data!} linked={false} /></section>}
+      <section><h3>Provider calls</h3>
       {d.attempts.length === 0 ? <Empty>The provider has not been asked for anything yet.</Empty> : (
-        <Table label="Provider calls" minor={[4, 5]} head={['Operation', ['Amount', 'num'], 'Outcome', 'Sent', 'Reference']}>
-          {d.attempts.map(a => <tr key={a.id}><td>{words(a.operation)}</td><td className="num">{money(a.amount_minor)}</td><td><Status value={a.status} />{a.checks > 0 && <span className="caption"> {checked(a.checks)}</span>}</td><td>{time(a.created_at)}</td><td title={a.external_id}>{short(a.external_id)}</td></tr>)}
-        </Table>
+        <Items label="Provider calls">
+          {d.attempts.map(a => <Item key={a.id} mark={a.status} name={words(a.operation)} note={<span title={a.external_id}>{time(a.created_at)}, {short(a.external_id)}</span>} end={<><span className="amount">{money(a.amount_minor)}</span><Status value={a.status} label={a.checks > 0 ? `${stateName(a.status)}, ${checked(a.checks)}` : undefined} /></>} />)}
+        </Items>
       )}
+      </section>
     </section>
   );
 }

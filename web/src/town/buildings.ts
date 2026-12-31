@@ -141,11 +141,11 @@ export function building(p: Pile): Group {
 }
 export const heights: Record<Pile['kind'], number> = { provider: 4.6, bank: 4.2, fees: 3.0, merchant: 4.4 };
 
-export function tree(size: number) {
-  const k = new Kit(), leaves = paint('#3f8f6a', 0.85), light = paint('#5fae7d', 0.85);
-  k.rod(paint('#d9cdb4'), 0.3, 0.24, 0, 0, 0, 0.36).rod(wood(), 0.07, 0.6, 0, 0.2, 0);
-  k.ball(leaves, 0.5, 0, 1.05, 0, [1, 0.95, 1]).ball(light, 0.34, 0.2, 1.42, 0.1).ball(leaves, 0.3, -0.28, 1.32, -0.08);
-  const g = k.build(); g.scale.setScalar(size); return g;
+/** Put into one kit, so that all trees together are drawn as one. */
+export function tree(k: Kit, x: number, z: number, s: number) {
+  const leaves = paint('#3fa06f', 0.85), light = paint('#69c08a', 0.85);
+  k.rod(wood(), 0.09 * s, 0.75 * s, x, 0, z);
+  k.ball(leaves, 0.6 * s, x, 1.1 * s, z, [1, 0.95, 1]).ball(light, 0.4 * s, x + 0.24 * s, 1.52 * s, z + 0.12 * s).ball(leaves, 0.36 * s, x - 0.32 * s, 1.42 * s, z - 0.1 * s);
 }
 export function lampPost() {
   const k = new Kit();

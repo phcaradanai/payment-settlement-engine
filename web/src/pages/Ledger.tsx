@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { get, post, type Account, type Adjustment, type Case, type Entry, type Journal } from '../api';
+import { icons } from '../icons';
 import { useShared } from '../shared';
 import { keyOf, setStage, useFocus } from '../stage';
-import { Empty, Link, Load, Spine, Status, Table, accountName, clock, money, parseMoney, short, time, useAction, useArrival, useFilter, useLive, useMore, useRole, words } from '../ui';
+import { Choice, Empty, Item, Items, Link, Load, Say, Spine, Status, View, accountName, clock, money, parseMoney, short, time, useAction, useArrival, useFilter, useLive, useMore, useRole, words } from '../ui';
 import { Journals } from './Journals';
 import { Replay, type Then } from './Replay';
 
@@ -23,36 +24,32 @@ export function LedgerPage({ account }: { account?: string }) {
   const balance = (type: string) => accounts.data?.find(a => a.type === type)?.balance_minor ?? 0, bank = balance('BANK_CLEARING'), due = balance('PROVIDER_CLEARING');
   const corrections = <Adjustments accounts={accounts.data ?? []} above={!!account || urgent || journals.data !== undefined} />;
   return (
-    <div className="board">
-      <div className="say"><h1>Ledger</h1>{then ? <p>Looking back. The accounts are shown as they stood then, not as they are today.</p> : accounts.data && <p><strong className="figure">{money(bank)}</strong> baht in our bank{due > 0 && <>, <strong className="figure">{money(due)}</strong> still with the card provider</>}.{level && ' All of it belongs to someone.'}</p>}</div>
-      <div className="view">
-        <div className="open" data-view aria-hidden="true" />
-        <Replay onStand={setThen}>
-          {status.data && !status.error && <dl className="totals" title="Everything ever posted">
-            <div><dt>Debits</dt><dd>{money(status.data.debit_minor)}</dd></div><div><dt>Credits</dt><dd>{money(status.data.credit_minor)}</dd></div>
-            <p>{failed === 0 ? `${status.data.checks.length} checks passed at` : `${failed} of ${status.data.checks.length} checks failed at`} {clock(status.data.checked_at)}</p>
-          </dl>}
-        </Replay>
-      </div>
-      <div className="sheet">
-        {account ? <AccountEntries key={account} id={account} name={selected ? accountName(selected.code, selected.merchant_name) : 'Account'} /> : (
+    <>
+      <div className="panel ledger">
+        {account ? <AccountEntries key={account} id={account} name={selected ? accountName(selected.code, selected.merchant_name) : 'Account'} balance={selected?.balance_minor} /> : (
           <>
+            <Say title="Ledger">{then ? 'Looking back. The accounts are shown as they stood then, not as they are today.' : accounts.data && <><strong className="figure">{money(bank)}</strong> baht in our bank{due > 0 && <>, <strong className="figure">{money(due)}</strong> still with the card provider</>}.{level && ' All of it belongs to someone.'}</>}</Say>
             {urgent && corrections}
             <section aria-labelledby="accounts">
               <div className="title"><h2 id="accounts">Accounts</h2>{then && <span className="caption">{then.when}</span>}</div>
               <Load state={accounts}><Balances accounts={then?.accounts ?? accounts.data ?? []} most={then?.widest} /></Load>
             </section>
             <section aria-labelledby="journals">
-              <div className="title"><h2 id="journals">Journals</h2>
-                <label className="inline">Show<select value={purpose} onChange={e => setPurpose(e.target.value)}><option value="">everything</option>{purposes.map(p => <option key={p} value={p}>{words(p)}</option>)}</select></label>
-              </div>
+              <h2 id="journals">Journals</h2>
+              <Choice label="Kind of journal" value={purpose} onChange={setPurpose} options={[['', 'Everything'], ...purposes.map((p): [string, string] => [p, words(p)])]} />
               <Load state={journals}><Journals rows={journals.data ?? []} />{more(journals.data?.length, 'Open an account or a payment to see older ones.')}</Load>
             </section>
           </>
         )}
         {(account || !urgent) && corrections}
       </div>
-    </div>
+      <View>
+        {/* An account is shown with everything that ever happened to it, so there is nothing to go back to. */}
+        {!account && <Replay onStand={setThen} said={status.data && !status.error && <span className="caption">{failed === 0 ? `${status.data.checks.length} checks passed at` : `${failed} of ${status.data.checks.length} checks failed at`} {clock(status.data.checked_at)}</span>}>
+          {status.data && !status.error && <dl className="totals" title="Everything ever posted"><div><dt>Debits</dt><dd>{money(status.data.debit_minor)}</dd></div><div><dt>Credits</dt><dd>{money(status.data.credit_minor)}</dd></div></dl>}
+        </Replay>}
+      </View>
+    </>
   );
 }
 
@@ -70,23 +67,23 @@ function Balances({ accounts, most }: { accounts: Account[]; most?: number }) {
   );
 }
 
-function AccountEntries({ id, name }: { id: string; name: string }) {
+function AccountEntries({ id, name, balance }: { id: string; name: string; balance?: number }) {
   const [limit, more] = useMore(60);
   const state = useLive(() => get<{ account: Account; entries: Entry[] }>(`/v1/admin/ledger/accounts/${id}?limit=${limit}`), [id, limit], 3000, true);
   return (
     <section aria-labelledby="entries">
-      <div className="title"><h2 id="entries">{name}</h2><Link to="/ledger">All journals</Link></div>
+      <Link to="/ledger" className="back">{icons.back}All accounts</Link>
+      <h1 id="entries">{name}</h1>
+      {balance !== undefined && <p className="headline"><span className="big">{money(balance)}<small>baht</small></span></p>}
       <Load state={state}>
         {state.data?.entries.length === 0 ? <Empty>Nothing has been posted to this account yet.</Empty> : (
-          <Table label={`Entries of ${name}`} minor={[5]} head={['When', 'Event', ['Debit', 'num'], ['Credit', 'num'], ['Balance', 'num'], '']}>
+          <Items label={`Entries of ${name}`}>
             {state.data?.entries.map(e => (
-              <tr key={e.id}>
-                <td>{time(e.created_at)}</td><td>{words(e.purpose)}{e.prepared_by && <span className="by">{e.prepared_by}, approved by {e.approved_by}{e.reason && `: ${e.reason}`}</span>}</td>
-                <td className="num">{e.side === 'D' && <span className="debit">{money(e.amount_minor)}</span>}</td><td className="num">{e.side === 'C' && <span className="credit">{money(e.amount_minor)}</span>}</td><td className="num">{money(e.balance_after_minor)}</td>
-                <td>{e.payment_intent_id && <Link to={`/payments/${e.payment_intent_id}`}>Payment</Link>}{e.settlement_batch_id && <Link to={`/settlement/${e.settlement_batch_id}`}>Settlement</Link>}</td>
-              </tr>
+              <Item key={e.id} mark={e.side === 'D' ? 'hold' : 'owe'} to={e.payment_intent_id ? `/payments/${e.payment_intent_id}` : e.settlement_batch_id ? `/settlement/${e.settlement_batch_id}` : undefined}
+                name={words(e.purpose)} note={<>{time(e.created_at)}{e.prepared_by && `. ${e.prepared_by}, approved by ${e.approved_by}${e.reason ? `: ${e.reason}` : ''}`}</>}
+                end={<><span className="amount">{e.side === 'D' ? 'Debit' : 'Credit'} {money(e.amount_minor)}</span><span className="caption">leaves {money(e.balance_after_minor)}</span></>} />
             ))}
-          </Table>
+          </Items>
         )}
         {more(state.data?.entries.length)}
       </Load>
@@ -116,10 +113,10 @@ function Received({ cause, accounts, busy, propose, other, name }: { cause: Case
   return (
     <form className="fields" onSubmit={e => { e.preventDefault(); void propose(reason, lines); }}>
       <label>{refund ? 'Taken back by the provider, in baht' : 'Arrived in the bank, in baht'}<input inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
-      <label className="wide">Reason<input required minLength={10} value={reason} onChange={e => setReason(e.target.value)} /></label>
+      <label className="full">Reason<input required minLength={10} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <button disabled={busy || accounts.length === 0}>Propose correction</button>
       <button type="button" className="plain" onClick={other}>Book something else</button>
-      <div className="wide caption">
+      <div className="full caption">
         <p>Look at the bank account first. This books the {refund ? 'refund' : 'payment'} as received in full, and the difference goes to our fees.</p>
         {lines.map(l => <div key={l.account_id} className={l.side === 'D' ? 'debit' : 'credit'}>{l.side === 'D' ? 'Debit' : 'Credit'} {name(l.account_id)} {money(l.amount_minor)}</div>)}
       </div>
@@ -168,23 +165,23 @@ function Adjustments({ accounts, above }: { accounts: Account[]; above: boolean 
         <form className="fields" onSubmit={e => { e.preventDefault(); void submit(); }}>
           {pick('debit', 'Debit')}{pick('credit', 'Credit')}
           <label>Amount in baht<input inputMode="decimal" required value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} /></label>
-          <label className="wide">Reason<input required minLength={10} value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
+          <label className="full">Reason<input required minLength={10} value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
           <button disabled={busy}>Propose correction</button>
         </form>
       )}
       {note}
       {(list.data?.length ?? 0) > 0 && (
-        <Table label="Corrections" minor={[1]} head={['Proposed', 'Correction', 'Reason', 'State', '']}>
+        <Items label="Corrections">
           {list.data!.map(a => (
-            <tr key={a.id}>
-              <td>{time(a.created_at)}<span className="by">{a.created_by}{a.decided_by && `, decided by ${a.decided_by}`}</span></td>
-              <td className="lines">{(JSON.parse(a.postings) as Line[]).map((p, i) => <div key={i} className={p.side === 'D' ? 'debit' : 'credit'}>{p.side === 'D' ? 'Debit' : 'Credit'} {name(p.account_id)} {money(p.amount_minor)}</div>)}</td>
-              <td>{a.reason}{a.case_id && <> <Link to={`/reconciliation?case=${a.case_id}&show=all`}>Case</Link></>}</td><td><Status value={a.status} /></td>
-              <td>{decide && a.status === 'PROPOSED' && receives(a) && <p className="caption">Look at the bank account first. Money booked as received cannot be marked back.</p>}
-                {decide && a.status === 'PROPOSED' && <div className="row"><button disabled={busy} onClick={() => void run(async () => { await post(`/v1/admin/ledger/adjustments/${a.id}/approve`); await list.refresh(); return 'Correction approved and posted.'; })}>Approve</button><button className="plain" disabled={busy} onClick={() => void run(async () => { await post(`/v1/admin/ledger/adjustments/${a.id}/reject`); await list.refresh(); return 'Correction rejected.'; })}>Reject</button></div>}</td>
-            </tr>
+            <Item key={a.id} mark={a.status} name={<span title={a.reason}>{a.reason}</span>} note={<>{a.created_by}{a.decided_by && `, decided by ${a.decided_by}`}, {time(a.created_at)}{a.case_id && <> <Link to={`/reconciliation?case=${a.case_id}&show=all`}>Case</Link></>}</>} end={<Status value={a.status} />}>
+              {(JSON.parse(a.postings) as Line[]).map((p, i) => <div key={i} className={p.side === 'D' ? 'debit' : 'credit'}>{p.side === 'D' ? 'Debit' : 'Credit'} {name(p.account_id)} {money(p.amount_minor)}</div>)}
+              {decide && a.status === 'PROPOSED' && <>
+                {receives(a) && <p className="caption">Look at the bank account first. Money booked as received cannot be marked back.</p>}
+                <div className="row actions"><button disabled={busy} onClick={() => void run(async () => { await post(`/v1/admin/ledger/adjustments/${a.id}/approve`); await list.refresh(); return 'Correction approved and posted.'; })}>Approve</button><button className="plain" disabled={busy} onClick={() => void run(async () => { await post(`/v1/admin/ledger/adjustments/${a.id}/reject`); await list.refresh(); return 'Correction rejected.'; })}>Reject</button></div>
+              </>}
+            </Item>
           ))}
-        </Table>
+        </Items>
       )}
     </section>
   );

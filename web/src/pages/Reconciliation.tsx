@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { get, post, type Case, type ImportResult, type Statement, type StatementImport } from '../api';
 import { useShared } from '../shared';
 import { useFocus } from '../stage';
-import { Empty, Hero, Link, Load, ReasonForm, Spine, Table, money, short, time, useAction, useFilter, useLive, useRole, words, type Slice } from '../ui';
+import { Choice, Empty, Item, Items, Link, Load, ReasonForm, Say, Spine, View, money, short, time, useAction, useFilter, useLive, useRole, words, type Slice } from '../ui';
 
 const explain: Record<string, string> = {
   MISSING_INTERNAL: 'The provider lists something we have no record of', MISSING_PROVIDER: 'We confirmed this, but the provider did not list it', DUPLICATE: 'The provider listed this more than once',
@@ -38,13 +38,14 @@ export function ReconciliationPage() {
   const open = summary.data?.open_cases, due = accounts.data?.find(a => a.type === 'PROVIDER_CLEARING')?.balance_minor;
   return (
     <>
-      <Hero title="Reconciliation">
+      <div className="panel ledger">
+      <Say title="Reconciliation">
         {open !== undefined && (open === 0 ? 'Nothing is in dispute.' : `${open === 1 ? 'One case needs' : `${open} cases need`} someone to look into ${open === 1 ? 'it' : 'them'}.`)} {due === 0 && 'Everything we expect from the provider has arrived.'}{!!due && <><strong className="figure">{money(Math.abs(due))}</strong> baht {due < 0 ? 'more than we expect has arrived from the provider.' : 'has not arrived from the provider yet.'}</>}
-      </Hero>
-      <div className="sheet">
+      </Say>
       {operator && <Import onDone={refresh} />}
       <section aria-labelledby="cases">
-        <div className="title"><h2 id="cases">Cases</h2><label className="inline">Show<select value={show} onChange={e => setShow(e.target.value)}><option value="open">open</option><option value="resolved">resolved</option><option value="all">all</option></select></label></div>
+        <h2 id="cases">Cases</h2>
+        <Choice label="Cases to show" value={show} onChange={setShow} options={[['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']]} />
         {one && <p className="row"><span>Only one case is shown.</span><button className="link" onClick={() => setOne('')}>Show the others</button></p>}
         <Load state={cases}>
           {cases.data?.length === 0 ? <Empty>{show === 'open' && !one ? 'No open cases. Our records and the provider agree.' : 'No cases.'}</Empty> : (
@@ -71,13 +72,14 @@ export function ReconciliationPage() {
         <h2 id="imports">Imported statements</h2>
         <Load state={imports}>
           {imports.data?.length === 0 ? <Empty>No statement has been imported yet.</Empty> : (
-            <Table label="Imported statements" minor={[2, 4, 6, 7]} head={['Received', 'Source', ['Lines', 'num'], ['Matched', 'num'], ['Exceptions', 'num'], 'By', 'SHA-256']}>
-              {imports.data?.map(i => <tr key={i.id}><td>{time(i.received_at)}</td><td>{i.source}</td><td className="num">{i.line_count}</td><td className="num">{i.matched_count}</td><td className="num">{i.exception_count}</td><td>{i.imported_by}</td><td title={i.checksum}>{i.checksum.slice(0, 12)}</td></tr>)}
-            </Table>
+            <Items label="Imported statements">
+              {imports.data?.map(i => <Item key={i.id} mark={i.exception_count > 0 ? 'bad' : 'done'} name={time(i.received_at)} note={<span title={i.checksum}>From {i.source}, imported by {i.imported_by}, SHA-256 {i.checksum.slice(0, 12)}</span>} end={<><span className="amount">{i.matched_count} of {i.line_count}</span><span className="caption">{i.exception_count === 0 ? 'lines matched' : `matched, ${i.exception_count === 1 ? 'one exception' : `${i.exception_count} exceptions`}`}</span></>} />)}
+            </Items>
           )}
         </Load>
       </section>
       </div>
+      <View />
     </>
   );
 }
@@ -103,9 +105,9 @@ function Import({ onDone }: { onDone: () => void }) {
       <h2 id="import">Import a provider statement</h2>
       <div className="fields">
         <label>From the simulated provider<select value={errors} onChange={e => setErrors(e.target.value)}><option value="0">a correct statement</option><option value="6">a statement with 6 mistakes</option><option value="12">a statement with 12 mistakes</option></select></label>
-        <button disabled={busy} onClick={() => void fetchStatement()}>Get statement</button>
+        <button className="half" disabled={busy} onClick={() => void fetchStatement()}>Get statement</button>
         <label>Or a CSV file<input type="file" accept=".csv,text/csv" onChange={e => { const f = e.target.files?.[0]; if (f) void f.text().then(csv => setDraft({ name: f.name, csv, coverage: '' })); }} /></label>
-        <button className="plain" disabled={busy} onClick={() => void run(async () => { const r = await post<ImportResult>('/v1/admin/reconciliation/rerun', { source: 'mock' }); onDone(); return `Looked again. ${r.matched} lines matched, ${r.cases_opened} new or changed cases.`; })}>Match open lines again</button>
+        <button className="plain half" disabled={busy} onClick={() => void run(async () => { const r = await post<ImportResult>('/v1/admin/reconciliation/rerun', { source: 'mock' }); onDone(); return `Looked again. ${r.matched} lines matched, ${r.cases_opened} new or changed cases.`; })}>Match open lines again</button>
       </div>
       {draft && (
         <div className="draft">
@@ -116,7 +118,7 @@ function Import({ onDone }: { onDone: () => void }) {
         </div>
       )}
       {note}
-      {!draft && <p>Captures that the provider confirms become ready to pay out. Everything else becomes a case.</p>}
+      {!draft && <p className="caption">Captures that the provider confirms become ready to pay out. Everything else becomes a case.</p>}
     </section>
   );
 }

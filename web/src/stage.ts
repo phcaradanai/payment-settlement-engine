@@ -22,7 +22,7 @@ export interface Stage {
 }
 
 const THEME = 'pse-theme';
-let state: Stage = { piles: [], focus: [], books: 'level', night: localStorage.getItem(THEME) !== 'day', most: 0, about: '', point: '' };
+let state: Stage = { piles: [], focus: [], books: 'level', night: localStorage.getItem(THEME) === 'night', most: 0, about: '', point: '' };
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const stage = () => state;
@@ -40,7 +40,7 @@ export function setPast(piles: Pile[] | null, most = 0) { past = piles !== null;
 
 export function applyTheme(night: boolean, remember = false) {
   document.documentElement.dataset.theme = night ? 'night' : 'day';
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', night ? '#07212d' : '#cfe9ec');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', night ? '#14294b' : '#9cc7f8');
   if (remember) localStorage.setItem(THEME, night ? 'night' : 'day');
   setStage({ night });
 }

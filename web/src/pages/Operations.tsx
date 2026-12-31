@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { get, post, type ApiKey, type Attempt, type AuditEntry, type Delivery, type LedgerStatus, type Merchant, type WebhookEvent } from '../api';
 import { useShared } from '../shared';
 import { useFocus } from '../stage';
-import { Empty, Hero, Link, Load, ReasonForm, Status, Table, clock, money, short, time, useAction, useArrival, useFilter, useLive, useMore, useRole, words } from '../ui';
+import { Choice, Empty, Link, Load, ReasonForm, Say, Status, Table, View, clock, money, short, time, useAction, useFilter, useLive, useLocation, useMore, useRole, words } from '../ui';
 
 const age = (s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 
@@ -23,7 +23,6 @@ export function OperationsPage() {
   const checks = useLive(() => get<LedgerStatus>('/v1/admin/ledger/status'), [], 15_000);
   const { busy, run, note } = useAction();
   const check = useAction();
-  useArrival(!!summary.data && !!attempts.data && !!deliveries.data && !!events.data);
   const s = summary.data;
   // Each number leads to the place where someone can do something about it. The broker's backlog has none: it clears by itself.
   const attention: [string, number, string, string][] = s ? [
@@ -32,26 +31,31 @@ export function OperationsPage() {
     ['Events waiting for the broker', s.outbox_backlog, s.outbox_backlog ? `oldest ${age(s.outbox_oldest_seconds)}` : '', ''], ['Provider events that contradict us', s.webhooks_rejected, '', `/operations?events=${rejected}#events`], ['Notifications that gave up', s.deliveries_dead, '', '/operations?notifications=DEAD#notifications'],
   ] : [];
   const some = attention.filter(([, n]) => n > 0).length;
-  const parts: [string, string][] = [['attention', 'Needs attention'], ['unresolved', 'Calls'], ['notifications', 'Notifications'], ['events', 'Events'], ['keys', 'Keys'], ['checks', 'Checks'], ['audit', 'Audit trail']];
+  const parts: [string, string][] = [['unresolved', 'Calls'], ['notifications', 'Notifications'], ['events', 'Events'], ['keys', 'Keys'], ['checks', 'Checks'], ['audit', 'Audit trail']];
+  // One subject at a time. The address names it, so a number above leads straight to its rows.
+  const { hash, query } = useLocation(), open = parts.some(([to]) => to === hash) ? hash : 'unresolved';
+  const filters = query.toString();
+  const subjects = useRef<HTMLElement>(null);
+  useEffect(() => { if (hash) subjects.current?.scrollIntoView(); }, [hash]);
   return (
     <>
-      <Hero title="Operations">{s && (some === 0 ? 'Nothing needs you right now.' : `${some === 1 ? 'One thing needs' : `${some} things need`} a look. Each number leads to what is behind it.`)}</Hero>
-      <div className="sheet">
-      <div className="jump" role="navigation" aria-label="On this page">{parts.map(([to, name]) => <a key={to} href={`#${to}`} onClick={e => { e.preventDefault(); document.getElementById(to)?.closest('section')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}>{name}</a>)}</div>
+      <div className="panel wide">
+      <Say title="Operations">{s && (some === 0 ? 'Nothing needs you right now.' : `${some === 1 ? 'One thing needs' : `${some} things need`} a look. Each number leads to what is behind it.`)}</Say>
       <section aria-labelledby="attention">
-        <h2 id="attention">Needs attention</h2>
+        <h2 id="attention" className="hidden">Needs attention</h2>
         <Load state={summary}><ul className="attention">{attention.map(([label, n, extra, to]) => <li key={label} className={n ? 'some' : ''}><strong>{n}</strong><span>{n > 0 && to ? <Link to={to}>{label}</Link> : label}{extra && `, ${extra}`}</span></li>)}</ul></Load>
       </section>
-      <section aria-labelledby="unresolved">
+      <nav ref={subjects} className="subjects" aria-label="Subjects">{parts.map(([to, name]) => <Link key={to} to={`/operations${filters && `?${filters}`}#${to}`} current={to === open}>{name}</Link>)}</nav>
+      {open === 'unresolved' && <section aria-labelledby="unresolved">
         <h2 id="unresolved">Provider calls without an answer</h2>
         <Load state={attempts}>{attempts.data?.length === 0 ? <Empty>Every call has a final outcome.</Empty> : (
           <Table label="Unresolved provider calls" minor={[4, 5, 6]} head={['Operation', ['Amount', 'num'], 'Outcome', 'Sent', ['Checked', 'num'], 'Next check', '']}>
             {attempts.data?.map(a => <tr key={a.id}><td>{words(a.operation)}</td><td className="num">{money(a.amount_minor)}</td><td><Status value={a.status} /></td><td>{time(a.created_at)}</td><td className="num">{a.checks}</td><td>{time(a.next_check_at)}</td><td>{a.intent_id ? <Link to={`/payments/${a.intent_id}`}>Payment</Link> : <Link to={`/settlement/${a.batch_id}`}>Settlement</Link>}</td></tr>)}
           </Table>)}</Load>
-      </section>
-      <section aria-labelledby="notifications">
-        <div className="title"><h2 id="notifications">Merchant notifications</h2>
-          <label className="inline">Show<select value={sent} onChange={e => setSent(e.target.value)}><option value="">everything</option><option value="PENDING">still trying</option><option value="DELIVERED">delivered</option><option value="DEAD">gave up</option></select></label></div>
+      </section>}
+      {open === 'notifications' && <section aria-labelledby="notifications">
+        <h2 id="notifications">Merchant notifications</h2>
+        <Choice label="Notifications to show" value={sent} onChange={setSent} options={[['', 'Everything'], ['PENDING', 'Still trying'], ['DELIVERED', 'Delivered'], ['DEAD', 'Gave up']]} />
         {operator && sent === 'DEAD' && s && s.deliveries_dead > 1 && <p className="row"><button disabled={busy} onClick={() => void run(async () => { const r = await post<{ queued: number }>('/v1/admin/ops/deliveries/replay'); await Promise.all([deliveries.refresh(), summary.refresh()]); return `${r.queued} queued again. Any that fail will come back here.`; })}>Send all {s.deliveries_dead} again</button></p>}
         {note}
         <Load state={deliveries}>{deliveries.data?.length === 0 ? <Empty>{sent ? 'None right now.' : 'No notification has been sent yet.'}</Empty> : (
@@ -60,33 +64,34 @@ export function OperationsPage() {
               <td>{operator && d.status === 'DEAD' && <button className="plain" disabled={busy} onClick={() => void run(async () => { await post(`/v1/admin/ops/deliveries/${d.id}/replay`); await deliveries.refresh(); return 'Queued again.'; })}>Send again</button>}</td></tr>)}
           </Table>)}
           {(deliveries.data?.length ?? 0) > 30 && <p className="caption">The newest 30 are shown.</p>}</Load>
-      </section>
-      <section aria-labelledby="events">
-        <div className="title"><h2 id="events">Provider events</h2>
-          <label className="inline">Show<select value={received} onChange={e => setReceived(e.target.value)}><option value="">everything</option><option value="RECEIVED">not handled yet</option><option value={rejected}>contradicting or unknown</option></select></label></div>
+      </section>}
+      {open === 'events' && <section aria-labelledby="events">
+        <h2 id="events">Provider events</h2>
+        <Choice label="Events to show" value={received} onChange={setReceived} options={[['', 'Everything'], ['RECEIVED', 'Not handled yet'], [rejected, 'Contradicting or unknown']]} />
         <Load state={events}>{events.data?.length === 0 ? <Empty>{received ? 'None right now.' : 'The provider has not sent anything yet.'}</Empty> : (
           <Table label="Provider events" minor={[4, 6]} head={['Received', 'Operation', 'State', ['Times received', 'num'], 'What happened', 'Reference']}>
             {events.data?.slice(0, 30).map(e => <tr key={e.event_id}><td>{time(e.received_at)}</td><td>{e.kind && words(e.kind)}</td><td><Status value={e.status} /></td><td className="num">{e.deliveries}</td><td>{e.note}</td><td title={e.external_id ?? ''}>{e.external_id && short(e.external_id)}</td></tr>)}
           </Table>)}
           {(events.data?.length ?? 0) > 30 && <p className="caption">The newest 30 are shown.</p>}</Load>
-      </section>
-      <Keys />
-      <section aria-labelledby="checks">
+      </section>}
+      {open === 'keys' && <Keys />}
+      {open === 'checks' && <section aria-labelledby="checks">
         <div className="title"><h2 id="checks">Ledger checks</h2><button className="plain" disabled={check.busy} onClick={() => void check.run(async () => { await get('/v1/admin/ledger/verify'); await checks.refresh(); return 'Checked again.'; })}>Check again now</button></div>
         {check.note}
         <Load state={checks}><p>Every rule is checked against the raw journals. Last checked at {checks.data && clock(checks.data.checked_at)}.</p><ul className="checks">{checks.data?.checks.map(c => <li key={c.check} className={c.violations ? 'bad' : ''}>{words(c.check)}{c.violations > 0 && `: ${c.violations} rows, for example ${c.sample}`}</li>)}</ul></Load>
-      </section>
-      <section aria-labelledby="audit">
-        <div className="title"><h2 id="audit">Audit trail</h2>
-          <label className="inline">Show<select value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">everything</option><option value="DENIED">refused only</option></select></label></div>
+      </section>}
+      {open === 'audit' && <section aria-labelledby="audit">
+        <h2 id="audit">Audit trail</h2>
+        <Choice label="Entries to show" value={outcome} onChange={setOutcome} options={[['', 'Everything'], ['DENIED', 'Refused only']]} />
         <Load state={audit}>
           <Table label="Audit trail" minor={[4, 6]} head={['When', 'Who', 'Did what', 'To', 'Result', 'Reason']}>
             {audit.data?.map(a => <tr key={a.id}><td>{time(a.at)}</td><td>{a.actor}</td><td>{words(a.action.replace('.', ' '))}</td><td title={a.resource}>{a.resource.length > 34 ? `${a.resource.slice(0, a.resource.indexOf(':') + 1)}${short(a.resource)}` : a.resource}</td><td><Status value={a.outcome} /></td><td>{a.reason}</td></tr>)}
           </Table>
           {more(audit.data?.length)}
         </Load>
-      </section>
+      </section>}
       </div>
+      <View />
     </>
   );
 }
@@ -104,7 +109,7 @@ function Keys() {
       <h2 id="keys">API keys</h2>
       <div className="fields">
         <label>Merchant<select value={merchant} onChange={e => { setMerchant(e.target.value); setIssued(''); }}><option value="">Choose a merchant</option>{merchants.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-        {operator && merchant && <button disabled={busy} onClick={() => void run(async () => { setIssued((await post<{ token: string }>(`/v1/admin/merchants/${merchant}/api-keys`)).token); await keys.refresh(); return 'New key issued. The old ones stop working in an hour.'; })}>Issue new key</button>}
+        {operator && merchant && <button className="half" disabled={busy} onClick={() => void run(async () => { setIssued((await post<{ token: string }>(`/v1/admin/merchants/${merchant}/api-keys`)).token); await keys.refresh(); return 'New key issued. The old ones stop working in an hour.'; })}>Issue new key</button>}
       </div>
       {issued && <p className="issued"><span>Copy it now, it is not shown again.</span><code>{issued}</code></p>}
       {note}
