@@ -6,13 +6,15 @@ here=$(pwd -W 2>/dev/null || pwd)
 user="${PSE_USER:-0:0}"
 docker pull -q "$syft" >/dev/null & docker pull -q "$grype" >/dev/null & wait
 
+# The scanner unpacks into /tmp, where an ordinary user may not write in its image.
+list() { docker run --rm --network none --user "$user" -e HOME=/tmp --tmpfs /tmp:mode=1777 "$@"; }
 for app in api worker tools provider; do
   ( docker save "pse-$app" -o "$folder/images/$app.tar"
-    docker run --rm --network none --user "$user" -e HOME=/tmp -v "$here/$folder:/scan" "$syft" -q "docker-archive:/scan/images/$app.tar" --source-name "pse-$app" -o "spdx-json=/scan/sbom/$app.spdx.json"
+    list -v "$here/$folder:/scan" "$syft" -q "docker-archive:/scan/images/$app.tar" --source-name "pse-$app" -o "spdx-json=/scan/sbom/$app.spdx.json" || echo "Listing the contents of $app failed with $?"
     rm -f "$folder/images/$app.tar" ) &
 done
 # The console is bundled, so an image no longer shows what it was made of. Its lock file does.
-docker run --rm --network none --user "$user" -e HOME=/tmp -v "$here/web/package-lock.json:/web/package-lock.json:ro" -v "$here/$folder:/scan" "$syft" -q dir:/web --source-name pse-console -o "spdx-json=/scan/sbom/console.spdx.json" &
+list -v "$here/web/package-lock.json:/web/package-lock.json:ro" -v "$here/$folder:/scan" "$syft" -q dir:/web --source-name pse-console -o "spdx-json=/scan/sbom/console.spdx.json" &
 wait
 
 # Fails on what is serious and has a fix. The rest is printed, because knowing is the point.
