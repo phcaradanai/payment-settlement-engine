@@ -1,0 +1,42 @@
+# One PostgreSQL with one volume: enough for a lab. A deployment needs replication, backups and point-in-time recovery.
+apiVersion: v1
+kind: Service
+metadata: { name: db }
+spec:
+  clusterIP: None
+  selector: { app: db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: db }
+spec:
+  serviceName: db
+  replicas: 1
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 70, runAsUser: 70, runAsGroup: 70, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          args: ["-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+          env:
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_ADMIN_PASSWORD } } }
+            - { name: PSE_DB_OWNER_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_OWNER_PASSWORD } } }
+            - { name: PSE_DB_PROVIDER_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_PROVIDER_PASSWORD } } }
+          ports: [{ containerPort: 5432 }]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          readinessProbe: { exec: { command: [pg_isready, -U, postgres, -h, 127.0.0.1, -d, pse] }, periodSeconds: 3 }
+          resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 1Gi } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - { name: init, configMap: { name: db-init } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 5Gi } } }

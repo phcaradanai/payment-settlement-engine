@@ -1,0 +1,170 @@
+# Applies migrations and creates the demo merchants. Safe to run again.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: setup }
+spec:
+  backoffLimit: 10
+  template:
+    metadata: { labels: { app: setup } }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: setup
+          image: pse-tools
+          imagePullPolicy: IfNotPresent
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          envFrom: [{ configMapRef: { name: engine } }]
+          env:
+            - { name: DB_APP_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_APP_PASSWORD } } }
+            - { name: Database__ConnectionString, value: "Host=db;Database=pse;Username=pse_app;Password=$(DB_APP_PASSWORD);Gss Encryption Mode=Disable;Maximum Pool Size=40" }
+            - { name: Provider__ApiKey, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_PROVIDER_KEY } } }
+            - { name: Provider__WebhookSecrets__0, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_WEBHOOK_SECRET } } }
+            - { name: Notifications__MasterSecret, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_NOTIFICATION_SECRET } } }
+            - { name: DB_OWNER_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_OWNER_PASSWORD } } }
+            - { name: Tools__OwnerConnection, value: "Host=db;Database=pse;Username=pse_owner;Password=$(DB_OWNER_PASSWORD);Gss Encryption Mode=Disable" }
+            - { name: Tools__AppPassword, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_APP_PASSWORD } } }
+            - { name: Sandbox__Personas__0__Name, value: Mango Stall }
+            - { name: Sandbox__Personas__0__Role, value: merchant }
+            - { name: Sandbox__Personas__0__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_MANGO } } }
+            - { name: Sandbox__Personas__1__Name, value: Noodle Bar }
+            - { name: Sandbox__Personas__1__Role, value: merchant }
+            - { name: Sandbox__Personas__1__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_NOODLE } } }
+            - { name: Sandbox__Personas__2__Name, value: Quiet Bookshop }
+            - { name: Sandbox__Personas__2__Role, value: merchant }
+            - { name: Sandbox__Personas__2__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_BOOKSHOP } } }
+            - { name: Sandbox__Personas__3__Name, value: Olivia }
+            - { name: Sandbox__Personas__3__Role, value: operator }
+            - { name: Sandbox__Personas__3__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_OPERATOR } } }
+            - { name: Sandbox__Personas__4__Name, value: Anan }
+            - { name: Sandbox__Personas__4__Role, value: approver }
+            - { name: Sandbox__Personas__4__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_APPROVER } } }
+            - { name: Sandbox__Personas__5__Name, value: Aim }
+            - { name: Sandbox__Personas__5__Role, value: auditor }
+            - { name: Sandbox__Personas__5__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_AUDITOR } } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          args: [setup]
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 512Mi } }
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: provider }
+spec:
+  selector: { app: provider }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: provider }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: provider } }
+  template:
+    metadata: { labels: { app: provider } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: provider
+          image: pse-provider
+          imagePullPolicy: IfNotPresent
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: ASPNETCORE_ENVIRONMENT, value: Sandbox }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_PROVIDER_PASSWORD } } }
+            - { name: Sim__ConnectionString, value: "Host=db;Database=provider;Username=pse_provider;Password=$(DB_PASSWORD);Gss Encryption Mode=Disable;Maximum Pool Size=40" }
+            - { name: Sim__ApiKey, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_PROVIDER_KEY } } }
+            - { name: Sim__WebhookSecret, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_WEBHOOK_SECRET } } }
+            - { name: Sim__WebhookUrl, value: "http://api:8080/v1/webhooks/mock" }
+            - { name: Sim__LatencyMs, value: "40" }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          ports: [{ containerPort: 8080 }]
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 512Mi } }
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api }
+spec:
+  selector: { app: api }
+  ports: [{ port: 8080 }]
+---
+# Stateless: idempotency, locks and sessions all live in PostgreSQL, so two copies are safe.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: api
+          image: pse-api
+          imagePullPolicy: IfNotPresent
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          envFrom: [{ configMapRef: { name: engine } }]
+          env:
+            - { name: DB_APP_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_APP_PASSWORD } } }
+            - { name: Database__ConnectionString, value: "Host=db;Database=pse;Username=pse_app;Password=$(DB_APP_PASSWORD);Gss Encryption Mode=Disable;Maximum Pool Size=40" }
+            - { name: Provider__ApiKey, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_PROVIDER_KEY } } }
+            - { name: Provider__WebhookSecrets__0, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_WEBHOOK_SECRET } } }
+            - { name: Notifications__MasterSecret, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_NOTIFICATION_SECRET } } }
+            - { name: Sandbox__Enabled, value: "true" }
+            - { name: Sandbox__Personas__0__Name, value: Mango Stall }
+            - { name: Sandbox__Personas__0__Role, value: merchant }
+            - { name: Sandbox__Personas__0__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_MANGO } } }
+            - { name: Sandbox__Personas__1__Name, value: Noodle Bar }
+            - { name: Sandbox__Personas__1__Role, value: merchant }
+            - { name: Sandbox__Personas__1__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_NOODLE } } }
+            - { name: Sandbox__Personas__2__Name, value: Quiet Bookshop }
+            - { name: Sandbox__Personas__2__Role, value: merchant }
+            - { name: Sandbox__Personas__2__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_BOOKSHOP } } }
+            - { name: Sandbox__Personas__3__Name, value: Olivia }
+            - { name: Sandbox__Personas__3__Role, value: operator }
+            - { name: Sandbox__Personas__3__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_OPERATOR } } }
+            - { name: Sandbox__Personas__4__Name, value: Anan }
+            - { name: Sandbox__Personas__4__Role, value: approver }
+            - { name: Sandbox__Personas__4__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_APPROVER } } }
+            - { name: Sandbox__Personas__5__Name, value: Aim }
+            - { name: Sandbox__Personas__5__Role, value: auditor }
+            - { name: Sandbox__Personas__5__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_AUDITOR } } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /health/ready, port: 8080 }, periodSeconds: 3 }
+          livenessProbe: { httpGet: { path: /health/live, port: 8080 }, periodSeconds: 10 }
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 512Mi } }
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+# Two workers share the work through row leases. Without Worker__Brokers events go straight to the notification sender.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: worker }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: worker } }
+  template:
+    metadata: { labels: { app: worker } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: worker
+          image: pse-worker
+          imagePullPolicy: IfNotPresent
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          envFrom: [{ configMapRef: { name: engine } }]
+          env:
+            - { name: DB_APP_PASSWORD, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_APP_PASSWORD } } }
+            - { name: Database__ConnectionString, value: "Host=db;Database=pse;Username=pse_app;Password=$(DB_APP_PASSWORD);Gss Encryption Mode=Disable;Maximum Pool Size=40" }
+            - { name: Provider__ApiKey, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_PROVIDER_KEY } } }
+            - { name: Provider__WebhookSecrets__0, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_WEBHOOK_SECRET } } }
+            - { name: Notifications__MasterSecret, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_NOTIFICATION_SECRET } } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 512Mi } }
+      volumes: [{ name: tmp, emptyDir: {} }]

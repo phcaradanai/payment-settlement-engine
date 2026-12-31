@@ -1,0 +1,1 @@
+{"drain_seconds":0.1,"attempts":1172,"attempt_ms":{"p50":79,"p95":174,"p99":233,"max":418},"duplicate_captures":0,"invariant_violations":0}

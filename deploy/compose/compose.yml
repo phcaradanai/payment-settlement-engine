@@ -1,0 +1,199 @@
+# The whole sandbox on one machine. Only the API is reachable from the host, and only over loopback.
+name: pse
+
+x-app: &app
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [lab]
+
+x-core-env: &core-env
+  ASPNETCORE_ENVIRONMENT: Sandbox
+  Database__ConnectionString: Host=${PSE_DB_HOST:-db};Database=pse;Username=pse_app;Password=${PSE_DB_APP_PASSWORD:?run scripts/pse.ps1 up or make up};Gss Encryption Mode=Disable;Maximum Pool Size=60;Application Name=pse
+  Provider__BaseUrl: http://provider:8080
+  Provider__ApiKey: ${PSE_PROVIDER_KEY}
+  Provider__WebhookSecrets__0: ${PSE_WEBHOOK_SECRET}
+  Notifications__MasterSecret: ${PSE_NOTIFICATION_SECRET}
+  Notifications__AllowedHosts__0: provider:8080
+  RateLimit__PerSecond: ${PSE_RATE_LIMIT:-200}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${PSE_OTLP:-}
+  OTEL_METRIC_EXPORT_INTERVAL: "10000"
+
+x-personas: &personas
+  Sandbox__Personas__0__Name: Mango Stall
+  Sandbox__Personas__0__Role: merchant
+  Sandbox__Personas__0__Token: ${PSE_DEMO_MANGO}
+  Sandbox__Personas__1__Name: Noodle Bar
+  Sandbox__Personas__1__Role: merchant
+  Sandbox__Personas__1__Token: ${PSE_DEMO_NOODLE}
+  Sandbox__Personas__2__Name: Quiet Bookshop
+  Sandbox__Personas__2__Role: merchant
+  Sandbox__Personas__2__Token: ${PSE_DEMO_BOOKSHOP}
+  Sandbox__Personas__3__Name: Olivia
+  Sandbox__Personas__3__Role: operator
+  Sandbox__Personas__3__Token: ${PSE_DEMO_OPERATOR}
+  Sandbox__Personas__4__Name: Anan
+  Sandbox__Personas__4__Role: approver
+  Sandbox__Personas__4__Token: ${PSE_DEMO_APPROVER}
+  Sandbox__Personas__5__Name: Aim
+  Sandbox__Personas__5__Role: auditor
+  Sandbox__Personas__5__Token: ${PSE_DEMO_AUDITOR}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: >-
+      postgres -c max_connections=200 -c shared_buffers=512MB -c effective_cache_size=1GB -c max_wal_size=2GB
+      -c log_lock_waits=on -c deadlock_timeout=200ms -c log_min_duration_statement=1000
+    environment:
+      POSTGRES_PASSWORD: ${PSE_DB_ADMIN_PASSWORD}
+      PSE_DB_OWNER_PASSWORD: ${PSE_DB_OWNER_PASSWORD}
+      PSE_DB_PROVIDER_PASSWORD: ${PSE_DB_PROVIDER_PASSWORD}
+    volumes: ["db:/var/lib/postgresql/data", "./db-init:/docker-entrypoint-initdb.d:ro"]
+    networks: [lab]
+    mem_limit: 2g
+    shm_size: 256m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1 -d pse"], interval: 2s, timeout: 3s, retries: 60 }
+
+  # A new volume belongs to root, and Kafka runs as an unprivileged user.
+  kafka-volume:
+    image: postgres:17-alpine
+    entrypoint: ["chown", "1000:1000", "/data"]
+    network_mode: none
+    volumes: ["kafka:/data"]
+
+  kafka:
+    image: apache/kafka-native:4.1.0
+    restart: unless-stopped
+    depends_on: { kafka-volume: { condition: service_completed_successfully } }
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["kafka:/var/lib/kafka/data"]
+    networks: [lab]
+    mem_limit: 768m
+
+  setup:
+    <<: *app
+    build: &tools-build { context: ../.., dockerfile: deploy/compose/Dockerfile, target: tools }
+    image: pse-tools
+    restart: "no"
+    command: setup
+    environment:
+      <<: [*core-env, *personas]
+      Tools__OwnerConnection: Host=db;Database=pse;Username=pse_owner;Password=${PSE_DB_OWNER_PASSWORD};Gss Encryption Mode=Disable
+      Tools__AppPassword: ${PSE_DB_APP_PASSWORD}
+    depends_on: { db: { condition: service_healthy } }
+
+  provider:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, target: provider }
+    image: pse-provider
+    environment:
+      ASPNETCORE_ENVIRONMENT: Sandbox
+      Sim__ConnectionString: Host=db;Database=provider;Username=pse_provider;Password=${PSE_DB_PROVIDER_PASSWORD};Gss Encryption Mode=Disable;Maximum Pool Size=60
+      Sim__ApiKey: ${PSE_PROVIDER_KEY}
+      Sim__WebhookSecret: ${PSE_WEBHOOK_SECRET}
+      Sim__WebhookUrl: http://api:8080/v1/webhooks/mock
+      Sim__LatencyMs: ${PSE_PROVIDER_LATENCY_MS:-40}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${PSE_OTLP:-}
+    depends_on: { db: { condition: service_healthy } }
+    mem_limit: 512m
+
+  api:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, target: api }
+    image: pse-api
+    environment:
+      <<: [*core-env, *personas]
+      Sandbox__Enabled: "true"
+    ports: ["127.0.0.1:${PSE_PORT:-18080}:8080"]
+    depends_on: { setup: { condition: service_completed_successfully }, provider: { condition: service_started } }
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  worker:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, target: worker }
+    image: pse-worker
+    environment:
+      <<: *core-env
+      Worker__Brokers: ${PSE_BROKERS-kafka:9092}
+    depends_on: { setup: { condition: service_completed_successfully }, kafka: { condition: service_started } }
+    mem_limit: 768m
+
+  # Not started by `up`. Used as: docker compose run --rm tools <command>
+  tools:
+    <<: *app
+    build: *tools-build
+    image: pse-tools
+    restart: "no"
+    profiles: [tools]
+    # The report folder belongs to the person running the command.
+    user: ${PSE_USER:-1000:1000}
+    environment:
+      <<: [*core-env, *personas]
+      Tools__AppPassword: ${PSE_DB_APP_PASSWORD}
+      Tools__ApiUrl: ${PSE_TOOLS_API:-http://api:8080}
+      Tools__Out: /out
+      Tools__OwnerConnection: Host=${PSE_DB_HOST:-db};Database=pse;Username=pse_owner;Password=${PSE_DB_OWNER_PASSWORD};Gss Encryption Mode=Disable
+      PSE_PORT: ${PSE_PORT:-18080}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    volumes: ["../../out:/out"]
+
+  k6:
+    image: grafana/k6:${PSE_K6_VERSION:-2.4.0}
+    profiles: [bench]
+    user: ${PSE_USER:-1000:1000}
+    volumes: ["../../tests/Load:/load:ro", "../../out:/out"]
+    networks: [lab]
+
+  # Grafana, Prometheus, Tempo and an OpenTelemetry collector in one container. Started by `up --observe`.
+  otel:
+    image: grafana/otel-lgtm@sha256:9fe7517699e00adb1573b52f5c6217813b1360090629e1f115e2d9f5721a53a2
+    profiles: [observability]
+    ports: ["127.0.0.1:${PSE_GRAFANA_PORT:-18030}:3000"]
+    environment:
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ../../observability/dashboards/provider.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/pse.yaml:ro
+      - ../../observability/dashboards/overview.json:/etc/pse-dashboards/overview.json:ro
+      - ../../observability/alerts/rules.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/pse.yaml:ro
+    networks: [lab]
+    mem_limit: 2g
+
+  # A second, empty database server for the restore drill. Its data lives in memory and disappears with it.
+  db-restore:
+    image: postgres:17-alpine
+    profiles: [drill]
+    environment:
+      POSTGRES_PASSWORD: ${PSE_DB_ADMIN_PASSWORD}
+      PSE_DB_OWNER_PASSWORD: ${PSE_DB_OWNER_PASSWORD}
+      PSE_DB_PROVIDER_PASSWORD: ${PSE_DB_PROVIDER_PASSWORD}
+    volumes: ["./db-init:/docker-entrypoint-initdb.d:ro", "../../out:/out:ro"]
+    tmpfs: ["/var/lib/postgresql/data:size=1500m"]
+    networks: [lab]
+    mem_limit: 2g
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1 -d pse"], interval: 1s, timeout: 3s, retries: 60 }
+
+networks: { lab: {} }
+volumes: { db: {}, kafka: {} }

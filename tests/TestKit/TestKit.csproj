@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ledger/Ledger.csproj" />
+    <ProjectReference Include="../../src/Payments/Payments.csproj" />
+    <ProjectReference Include="../../src/Settlement/Settlement.csproj" />
+    <ProjectReference Include="../../src/Composition/Composition.csproj" />
+    <ProjectReference Include="../../src/ProviderSimulator/ProviderSimulator.csproj" />
+    <ProjectReference Include="../../src/Api/Api.csproj" />
+    <ProjectReference Include="../../src/Worker/Worker.csproj" />
+    <PackageReference Include="xunit" />
+    <Using Include="Xunit" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>

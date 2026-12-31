@@ -1,0 +1,9 @@
+date: 2026-12-30T16:53:29Z
+commit: none, the tree was not committed
+source hash (src, db, web, compose, load script): 5807da15bb945245
+cpu: AMD Ryzen AI 7 350 w/ Radeon 860M
+docker: 16 logical CPUs, 16303120384 bytes memory, server 29.9.3, Docker Desktop
+postgres: postgres (PostgreSQL) 17.12, fsync=on, synchronous_commit=on
+k6: k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+simulated provider delay: 40 ms per call
+load generator: same machine as the system under test

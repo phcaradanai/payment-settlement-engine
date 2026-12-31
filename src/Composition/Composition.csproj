@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Settlement/Settlement.csproj" />
+    <ProjectReference Include="../Reconciliation/Reconciliation.csproj" />
+  </ItemGroup>
+</Project>

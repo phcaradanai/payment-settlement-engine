@@ -1,0 +1,16 @@
+# kubectl create namespace pse
+# kubectl -n pse create secret generic pse-secrets --from-env-file=.env
+# kubectl apply -k deploy/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pse
+resources: [namespace.yaml, database.yaml, engine.yaml, network.yaml]
+configMapGenerator:
+  - name: db-init
+    files: [01-roles.sh=db-init/01-roles.sh]
+  - name: engine
+    literals:
+      - ASPNETCORE_ENVIRONMENT=Sandbox
+      - Provider__BaseUrl=http://provider:8080
+      - Notifications__AllowedHosts__0=provider:8080
+generatorOptions: { disableNameSuffixHash: true }

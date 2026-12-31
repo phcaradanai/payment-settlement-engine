@@ -1,0 +1,10 @@
+**/bin
+**/obj
+**/node_modules
+web/dist
+out
+artifacts
+.git
+.env
+docs
+tests/E2E/test-results

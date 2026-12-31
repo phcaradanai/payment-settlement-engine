@@ -1,0 +1,205 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: payment-settlement-engine
+    folder: Payment settlement engine
+    interval: 30s
+    rules:
+      - uid: pse-ledger-invariant
+        title: Ledger invariant broken
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.check }} has violations. Stop payouts first, then investigate."
+          runbook: docs/runbooks/reconciler-discrepancy.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "sum by (check) (pse_ledger_invariant_violations)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: pse-ledger-check-stale
+        title: Ledger check has stopped
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "The last complete check of the ledger is more than ten minutes old. Zero violations means nothing until it runs again."
+          runbook: docs/runbooks/reconciler-discrepancy.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "max(pse_ledger_check_age_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [600] } }] }
+      - uid: pse-sampler-stale
+        title: Backlog numbers are old
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "The worker still answers but could not read its numbers for two minutes. The other alerts are judging old values."
+          runbook: docs/runbooks/reconciler-discrepancy.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "max(pse_sampler_age_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [120] } }] }
+      - uid: pse-stuck-attempt
+        title: Provider outcome stuck
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "A provider call has had no final outcome for longer than the limit."
+          runbook: docs/runbooks/pending-capture.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "sum(pse_attempts_stuck)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: pse-settlement-stale
+        title: Settlement not finishing
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "An approved batch has had no final outcome for more than 15 minutes."
+          runbook: docs/runbooks/stale-settlement.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "max(pse_settlement_lag_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [900] } }] }
+      - uid: pse-outbox-backlog
+        title: Events are not leaving
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest event has waited more than a minute. The broker is probably down. Payments are not affected."
+          runbook: docs/runbooks/broker-outage.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "max(pse_outbox_oldest_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [60] } }] }
+      - uid: pse-notifications-dead
+        title: Merchant notification given up
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "A merchant endpoint refused a notification until the last try."
+          runbook: docs/runbooks/broker-outage.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "sum(pse_notifications_dead)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: pse-webhook-conflict
+        title: Contradicting webhook
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "A provider event contradicts our records or matches nothing. It was stored and not applied."
+          runbook: docs/runbooks/duplicate-events.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "sum(pse_webhooks_rejected)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: pse-api-latency
+        title: API slower than the target
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 has been above 500 ms for five minutes."
+          runbook: docs/runbooks/pending-capture.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"api\"}[5m])))" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.5] } }] }
+      - uid: pse-api-errors
+        title: API is failing
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "The API answers with 5xx."
+          runbook: docs/runbooks/backup-restore.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "sum(rate(http_server_request_duration_seconds_count{service_name=\"api\",http_response_status_code=~\"5..\"}[5m]))" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.1] } }] }
+      - uid: pse-worker-silent
+        title: Worker is not reporting
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "No numbers from the worker. Outcomes are not being recovered and events are not leaving."
+          runbook: docs/runbooks/pending-capture.md
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "(count(pse_attempts_unresolved) or vector(0)) * -1" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [-1] } }] }

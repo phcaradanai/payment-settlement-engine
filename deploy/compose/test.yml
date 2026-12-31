@@ -1,0 +1,40 @@
+# Build and test environment. Nothing is installed on the host.
+name: pse-test
+services:
+  db:
+    image: postgres:17-alpine
+    command: postgres -c max_connections=400 -c shared_buffers=128MB
+    environment: { POSTGRES_PASSWORD: postgres }
+    tmpfs: ["/var/lib/postgresql/data:size=1500m"]
+    mem_limit: 2g
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"], interval: 1s, timeout: 3s, retries: 60 }
+  kafka:
+    image: apache/kafka-native:4.1.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    mem_limit: 768m
+  dev:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    command: sleep infinity
+    init: true
+    working_dir: /work
+    mem_limit: 5g
+    cpus: 8
+    environment:
+      PSE_TEST_PG: Host=db;Username=postgres;Password=postgres
+      PSE_TEST_KAFKA: kafka:9092
+      PSE_ARTIFACTS: /artifacts
+      NUGET_PACKAGES: /nuget
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    volumes: ["../..:/work", "nuget:/nuget", "artifacts:/artifacts"]
+    depends_on: { db: { condition: service_healthy }, kafka: { condition: service_started } }
+volumes: { nuget: {}, artifacts: {} }

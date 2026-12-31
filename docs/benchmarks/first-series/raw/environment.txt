@@ -1,0 +1,13 @@
+# scripts/bench.sh rewrites this file on every call. This copy is from the last call, noflush250-2,
+# the experiment that turns synchronous_commit off. The slots, r, faults, volume and flush runs used "on".
+# The main series ran at source hash 1c55821a4e14d3ca. The only file under the hash edited after it is src/Tools/Bench.cs.
+# All runs: 2026-12-30, 13:50 to 14:57 UTC.
+date: 2026-12-30T14:52:50Z
+commit: none, the tree was not committed
+source hash (src, db, web, compose, load script): 103b0735b10d051e
+cpu: AMD Ryzen AI 7 350 w/ Radeon 860M
+docker: 16 logical CPUs, 16303120384 bytes memory, server 29.9.3, Docker Desktop
+postgres: postgres (PostgreSQL) 17.12, fsync=on, synchronous_commit=off
+k6: k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+simulated provider delay: 40 ms per call
+load generator: same machine as the system under test

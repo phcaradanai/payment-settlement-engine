@@ -1,0 +1,27 @@
+# New build, 250 requests/s, one line per second. Sessions are samples taken four times a second; *prov is the simulated provider's own database.
+== e1
+sec  n p50 p95 | read p50 | cpuPSI% ioPSI% vmBusy% steal% dbcpu% | sampled active by wait (per 4 samples)
+  0 173   28  137 |    3 |   5.3  19.9  28.7  0.0    80 | {'LWLock:WALWrite': 24, 'LWLock:WALWrite*prov': 7, 'IO:WalSync': 2, 'IO:WalSync*prov': 1, 'Client:ClientRead': 1}
+  1 250   26  142 |    4 |   5.9   8.6  38.9  0.0   174 | {'LWLock:WALWrite': 24, 'LWLock:WALWrite*prov': 9, 'CPU': 3, 'IO:WalSync*prov': 2, 'IO:WalSync': 2}
+  2 224   67  284 |    5 |   7.5   7.9  41.3  0.0   278 | {'LWLock:WALWrite': 28, 'LWLock:WALWrite*prov': 19, 'CPU': 4, 'IO:WalSync': 4, 'Client:ClientRead': 1}
+  3 285   25  108 |    3 |   8.6  10.6  39.3  0.0   295 | {'LWLock:WALWrite': 17, 'LWLock:WALWrite*prov': 5, 'IO:WalSync': 4, 'Client:ClientRead': 4, 'CPU': 2}
+  4 257   29  138 |    3 |   3.8   7.6  32.6  0.0   206 | {'LWLock:WALWrite': 37, 'LWLock:WALWrite*prov': 8, 'CPU': 4, 'IO:WalSync': 3, 'Client:ClientRead*prov': 1}
+  5 244   21  112 |    3 |   4.6   9.3  36.4  0.0   159 | {'LWLock:WALWrite': 21, 'LWLock:WALWrite*prov': 6, 'IO:WalSync': 3, 'Client:ClientRead': 2, 'CPU*prov': 1}
+  6 250   25  120 |    3 |   6.2   7.4  38.2  0.0   160 | {'LWLock:WALWrite': 23, 'LWLock:WALWrite*prov': 7, 'IO:WalSync': 3, 'IO:WalSync*prov': 1}
+  7 265   21  104 |    3 |   6.8   8.2  37.8  0.0   144 | {'LWLock:WALWrite': 12, 'LWLock:WALWrite*prov': 3, 'IO:WalSync': 2, 'Client:ClientRead': 2, 'Lock:transactionid': 2}
+  8 250    8   70 |    3 |   2.5   4.3  30.6  0.0   146 | {'LWLock:WALWrite': 11, 'IO:WalSync': 2, 'CPU*prov': 1, 'CPU': 1, 'Client:ClientRead': 1}
+  9 250    7   64 |    3 |   5.8   3.3  37.0  0.0   149 | {'CPU': 3, 'Client:ClientRead': 2, 'LWLock:WALWrite*prov': 2, 'LWLock:WALWrite': 2, 'Client:ClientRead*prov': 1}
+ 10 250    7   61 |    3 |   4.3   3.4  32.8  0.0   136 | {'IO:WalSync': 2, 'CPU': 2, 'Client:ClientRead': 1}
+ 11 249    8   66 |    3 |   4.7   3.2  33.6  0.0   132 | {'CPU': 3, 'IO:WalSync': 2, 'LWLock:WALWrite*prov': 1, 'LWLock:WALWrite': 1}
+ 12 221    9   66 |    3 |   3.0   3.2  33.5  0.0   138 | {'LWLock:WALWrite': 6, 'CPU': 2, 'Client:ClientRead': 1, 'IO:WalSync': 1}
+ 13 280   47  191 |    5 |   7.8   4.6  34.3  0.0   181 | {'LWLock:WALWrite': 13, 'LWLock:WALWrite*prov': 10, 'CPU': 4, 'Client:ClientRead': 4, 'IO:WalSync': 2}
+ 14 250    7   64 |    3 |  15.6   4.3  47.1  0.0   235 | {'LWLock:WALWrite': 12, 'LWLock:WALWrite*prov': 3, 'CPU': 3, 'Client:ClientRead*prov': 1, 'Client:ClientRead': 1}
+ 15 250    7   63 |    3 |   2.0   3.1  28.3  0.0   122 | {'CPU': 3, 'IO:WalSync': 2, 'IO:WalSync*prov': 1, 'Client:ClientRead': 1, 'Lock:transactionid': 1}
+ 16 250    7   66 |    3 |   3.6   3.4  35.7  0.0   193 | {'CPU*prov': 3, 'CPU': 3, 'Client:ClientRead': 3, 'Client:ClientRead*prov': 1}
+ 17 250    7   64 |    3 |   2.4   3.4  30.8  0.0   158 | {'CPU': 2, 'Client:ClientRead': 2, 'LWLock:WALWrite': 1, 'Lock:transactionid': 1, 'CPU*prov': 1}
+ 18 248    7   63 |    3 |   3.3   3.2  29.3  0.0   133 | {'Client:ClientRead*prov': 2, 'CPU': 2, 'IO:WalSync': 2, 'LWLock:WALWrite': 1}
+ 19 251    7   64 |    3 |   3.5   3.3  34.7  0.0   140 | {'IO:WalSync': 3, 'CPU': 2, 'Client:ClientRead': 1, 'Lock:transactionid': 1, 'LWLock:WALWrite*prov': 1}
+ 20 250    7   66 |    3 |   2.5   3.3  30.4  0.0   139 | {'CPU': 3, 'IO:WalSync': 2, 'Client:ClientRead': 1}
+ 21 243    9   72 |    3 |   6.0   4.3  38.0  0.0   146 | {'CPU': 2, 'Client:ClientRead*prov': 1, 'Client:ClientRead': 1, 'IO:WalSync': 1, 'LWLock:WALWrite': 1}
+ 22 258   10   71 |    3 |   0.0   0.0   0.0  0.0     0 | {'CPU': 1}
+ 23  52    8   63 |    3 |   0.0   0.0   0.0  0.0     0 | {}

@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Shared/Shared.csproj" />
+    <Project Path="src/Ledger/Ledger.csproj" />
+    <Project Path="src/Payments/Payments.csproj" />
+    <Project Path="src/Settlement/Settlement.csproj" />
+    <Project Path="src/Reconciliation/Reconciliation.csproj" />
+    <Project Path="src/Composition/Composition.csproj" />
+    <Project Path="src/ProviderSimulator/ProviderSimulator.csproj" />
+    <Project Path="src/Api/Api.csproj" />
+    <Project Path="src/Worker/Worker.csproj" />
+    <Project Path="src/Tools/Tools.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TestKit/TestKit.csproj" />
+    <Project Path="tests/Unit/Unit.csproj" />
+    <Project Path="tests/Integration/Integration.csproj" />
+    <Project Path="tests/Fault/Fault.csproj" />
+    <Project Path="tests/Contract/Contract.csproj" />
+  </Folder>
+</Solution>

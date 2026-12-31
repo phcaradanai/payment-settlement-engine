@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <AssemblyName>Pse.Tests.$(MSBuildProjectName)</AssemblyName>
+    <RootNamespace>Pse.Tests.$(MSBuildProjectName)</RootNamespace>
+    <NoWarn>$(NoWarn);xUnit1031;CA1707</NoWarn>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

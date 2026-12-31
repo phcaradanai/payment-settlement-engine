@@ -1,0 +1,17 @@
+# 100 requests/s, 20 flows per second for 15 s = 300 flows, after a warm-up. pg_stat_statements with track_planning was on, which costs time itself.
+1 before: cost-before-1: 1005 accepted (100.5/s), flows 201 of 200, dropped flows 0, unexpected 0, total p95 71 ms p99 77 ms, own p95 24 ms p99 30 ms 
+  cpu ms per flow: db 52.7 api 35.6 worker 12.9
+  per flow: statements 147.7  planning ms 10.17  execution ms 15.92  commits 14.8  connection resets 36.2
+  post_journal ms per call 4.15  calls per flow 1.25
+2 latest: cost-latest-2: 1005 accepted (100.5/s), flows 201 of 200, dropped flows 0, unexpected 0, total p95 63 ms p99 69 ms, own p95 16 ms p99 22 ms 
+  cpu ms per flow: db 29.8 api 31.6 worker 6.5
+  per flow: statements 94.9  planning ms 1.29  execution ms 11.94  commits 11.2  connection resets 0.0
+  post_journal ms per call 1.88  calls per flow 1.26
+3 latest: cost-latest-3: 1000 accepted (100.0/s), flows 200 of 200, dropped flows 0, unexpected 0, total p95 60 ms p99 65 ms, own p95 15 ms p99 18 ms 
+  cpu ms per flow: db 27.9 api 27.6 worker 5.7
+  per flow: statements 94.7  planning ms 0.47  execution ms 11.13  commits 11.2  connection resets 0.0
+  post_journal ms per call 1.64  calls per flow 1.25
+4 before: cost-before-4: 1000 accepted (100.0/s), flows 200 of 200, dropped flows 0, unexpected 0, total p95 83 ms p99 104 ms, own p95 33 ms p99 48 ms 
+  cpu ms per flow: db 65.7 api 42.0 worker 16.1
+  per flow: statements 148.4  planning ms 12.54  execution ms 19.91  commits 14.9  connection resets 36.5
+  post_journal ms per call 5.38  calls per flow 1.25
