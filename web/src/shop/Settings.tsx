@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { call, get, loadSession, post, type Category, type Receipt, type ShopPerson } from '../api';
 import { t, words } from '../i18n';
 import { icons } from '../icons';
-import { Choice, Empty, Item, Items, Link, Load, Say, when, useAction, useLive, useSite } from '../ui';
+import { Choice, Empty, Item, Items, Link, Load, Say, digits, when, useAction, useLive, useSite } from '../ui';
 import { Help } from './Help';
 import { Kinds, Password } from './Start';
 import { Paper, Qr, printOnly } from './Paper';
@@ -87,7 +87,7 @@ function Payments() {
       <section><h2>{t('PromptPay')}</h2>
         <p>{t('A customer scans the code and pays from any Thai bank. The money goes straight to your own account. It costs nothing, and we never touch it.')}</p>
         <form className="fields" onSubmit={e => { e.preventDefault(); void save({ promptpay_id: id.trim() || null, ...(moves && { your_password: own }) }, id.trim() ? t('Saved. Now scan the code below and check that your own name appears.') : t('Saved.')); }}>
-          <label className="full">{t('Your PromptPay number')}<input inputMode="tel" maxLength={20} placeholder="081 234 5678" value={id} onChange={e => setId(e.target.value)} /></label>
+          <label className="full">{t('Your PromptPay number')}<input inputMode="tel" maxLength={20} placeholder="081 234 5678" value={id} onChange={e => setId(digits(e.target.value))} /></label>
           <p className="full caption">{t('A mobile number, a citizen or tax ID, or an e-wallet number that is registered for PromptPay at your bank.')}</p>
           {moves && <div className="full"><Password label={t('Your own password, because this changes where the money goes')} value={own} onChange={setOwn} /></div>}
           <button className="large" disabled={busy || id === (shop.promptpay_id ?? '')}>{t('Save')}</button>

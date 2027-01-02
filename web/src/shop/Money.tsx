@@ -53,14 +53,14 @@ export function MoneyPage() {
           {cards.data.owed_minor > 0 && <div><dt>{t('Taken off the next one, for refunds')}</dt><dd>{money(-cards.data.owed_minor)}</dd></div>}
           {r && r.card_fees_minor > 0 && <div><dt>{t('Fees in the days above')}</dt><dd>{money(-r.card_fees_minor)}</dd></div>}
         </dl>
-        <section><h3>{t('Sent to your bank')}</h3>{cards.data.payouts.length === 0 ? <Empty>{t('Nothing has been sent yet.')}</Empty> : <Items label={t('Sent to your bank')}>{cards.data.payouts.map(p => <Payout key={p.id} p={p} />)}</Items>}</section>
+        <section><h3>{t('Payouts to your bank')}</h3>{cards.data.payouts.length === 0 ? <Empty>{t('Nothing has been sent yet.')}</Empty> : <Items label={t('Payouts to your bank')}>{cards.data.payouts.map(p => <Payout key={p.id} p={p} />)}</Items>}</section>
       </div>}
     </>
   );
 }
 
 function Payout({ p }: { p: ShopPayout }) {
-  return <Item mark={p.status} name={many(p.item_count, 'One payment', '{n} payments')} note={p.completed_at ? time(p.completed_at) : when(p.created_at)} end={<><span className="amount">{money(p.amount_minor)}</span><Status value={p.status} label={p.status === 'PAID' ? t('Arrived') : p.status === 'FAILED' ? undefined : t('On its way')} /></>}>{p.provider_ref && p.status === 'PAID' && <span className="caption">{t('Reference {ref}', { ref: p.provider_ref })}</span>}</Item>;
+  return <Item mark={p.status} name={many(p.item_count, 'One payment', '{n} payments')} note={p.completed_at ? time(p.completed_at) : when(p.created_at)} end={<><span className="amount">{money(p.amount_minor)}</span><Status value={p.status} label={p.status === 'PAID' ? t('Arrived') : p.status === 'FAILED' ? undefined : p.status === 'OPEN' || p.status === 'LOCKED' ? t('Being prepared') : t('On its way')} /></>}>{p.provider_ref && p.status === 'PAID' && <span className="caption">{t('Reference {ref}', { ref: p.provider_ref })}</span>}</Item>;
 }
 
 /** One column a day, stacked by the way people paid. The exact numbers stand above it on hover, and in the table for everybody else. */

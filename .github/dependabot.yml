@@ -1,4 +1,4 @@
-# Versions, images and actions are pinned, so somebody has to move them. One pull request per kind and month; security fixes come at once.
+# Versions, images and actions are pinned, so somebody has to move them. One pull request per kind and month. Security fixes come at once only if "Dependabot alerts" are switched on in the settings of the repository.
 # Major versions are left out: they change behaviour, and a new PostgreSQL cannot read the old one's files. They are work of their own, not a button.
 version: 2
 updates:

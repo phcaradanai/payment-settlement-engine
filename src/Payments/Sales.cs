@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Dapper;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Pse.Ledger;
 using Pse.Shared;
@@ -52,7 +53,7 @@ public sealed class SaleRefund { public Guid Id { get; init; } public long Amoun
 /// A sale is what a customer bought and a receipt for it. Cash and transfers go straight to the shop, so the shop itself says when they have
 /// arrived, and nothing of it is in the ledger. A card is charged through <see cref="PaymentService"/>, and then only the payment says how it stands. ADR 0011.
 /// </summary>
-public sealed class SaleService(Db db, PaymentService payments, ProviderOptions provider, ShopOptions options)
+public sealed class SaleService(Db db, PaymentService payments, ProviderOptions provider, ShopOptions options, RecoveryOptions recovery, ILogger<SaleService> log)
 {
     public const int MaxLines = 100;
 
@@ -159,7 +160,7 @@ public sealed class SaleService(Db db, PaymentService payments, ProviderOptions 
 
     /// <summary>
     /// Takes a card payment as far as it should go. Safe to repeat at any point: every step has its own key and is only asked for from the state before it.
-    /// When the provider has not answered yet it stops there, and whoever looks at the sale can ask again.
+    /// When the provider has not answered yet it stops there. <see cref="FinishAsync"/> goes on from there, or whoever looks at the sale and asks again.
     /// </summary>
     public async Task ChargeAsync(Actor by, Guid id, bool capture)
     {
@@ -176,6 +177,29 @@ public sealed class SaleService(Db db, PaymentService payments, ProviderOptions 
             catch (DomainException e) when (e.Code == "illegal_transition") { return; } // Somebody else was faster.
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation) { return; }
         }
+    }
+
+    /// <summary>
+    /// Goes on with card sales whose card was accepted after everybody had stopped waiting for the answer. Otherwise the goods are gone, the amount stays
+    /// reserved on the card, and the shop never gets it. Only while the sale is recent: later the customer may have paid in another way, so a person decides.
+    /// The same when the provider refuses to hand over the money, and for payments that a shop's own server makes.
+    /// </summary>
+    public async Task FinishAsync(CancellationToken ct)
+    {
+        var accepted = await db.QueryAsync<(Guid Id, Guid MerchantId)>("""
+            select i.id, i.merchant_id from pay.attempt a join pay.payment_intent i on i.id = a.intent_id join pay.sale s on s.id = i.id
+            where a.operation = 'AUTHORIZE' and a.idem_key like 'sale-%' and a.created_at > clock_timestamp() - @Recent
+              and a.idem_key = 'sale-' || replace(i.id::text, '-', '') || '-authorize' and s.collect in ('NOW', 'LINK')
+              and i.status = 'AUTHORIZED' and i.updated_at < clock_timestamp() - @Grace
+              and not exists (select 1 from pay.attempt b where b.intent_id = i.id and b.operation = 'CAPTURE')
+            order by a.created_at limit 50
+            """, new { Recent = TimeSpan.FromMinutes(recovery.StuckAfterMinutes), Grace = TimeSpan.FromMilliseconds(recovery.GraceMs) }, ct);
+        await Parallel.ForEachAsync(accepted, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (sale, _) =>
+        {
+            try { await ChargeAsync(new Actor("system", Roles.Merchant, sale.MerchantId), sale.Id, capture: true); }
+            // One sale that cannot be charged must not hold back the others.
+            catch (Exception e) when (!ct.IsCancellationRequested) { log.LogError(e, "Sale {Sale} was accepted late and could not be charged. It is tried again", sale.Id); }
+        });
     }
 
     /// <summary>The shop has seen the transfer in its own bank. Nobody else can know.</summary>

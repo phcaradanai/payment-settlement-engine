@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
 // One test per screen a person works in. Money rules are covered by the .NET suites; these check that the console tells the truth about them.
@@ -41,7 +42,7 @@ async function choose(page: Page, group: string, name: string) {
   await expect(all.getByRole('radio', { name, exact: true })).toBeChecked();
 }
 const list = (page: Page, name: string) => page.getByRole('list', { name, exact: true });
-const unique = (name: string) => `${name} ${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+const unique = (name: string) => `${name} ${randomUUID().slice(0, 13)}`;
 
 test('a merchant takes a payment and refunds part of it, and only legal buttons are offered', async ({ page }) => {
   await signIn(page, 'Mango Stall');

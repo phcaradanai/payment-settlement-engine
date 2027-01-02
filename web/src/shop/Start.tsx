@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { categories, get, post, type Category, type Page, type Sale } from '../api';
-import { t, type Text } from '../i18n';
+import { refusal, t, type Text } from '../i18n';
 import { icons } from '../icons';
 import { setStage } from '../stage';
-import { Link, useAction, useLive } from '../ui';
+import { Link, digits, useAction, useLive } from '../ui';
 import { nameOfArt, Picture } from './Picture';
 import { samples, useShop } from './till';
 
@@ -75,6 +75,13 @@ export function ShopSignIn({ onDone, onSignUp }: { onDone: () => Promise<void>; 
   );
 }
 
+/** The same rule as in PromptPay.cs, which has the last word. It stands here as well so that a slip is found next to the field and not one question later. */
+function isPromptPay(typed: string) {
+  const id = typed.replace(/[\s-]/g, '').replace(/^\+66/, '0');
+  const sum = [...id.slice(0, 12)].reduce((n, d, i) => n + Number(d) * (13 - i), 0);
+  return /^(0\d{9}|\d{15})$/.test(id) || (/^\d{13}$/.test(id) && (11 - (sum % 11)) % 10 === Number(id[12]));
+}
+
 /** Opening a shop: three short questions, and a town that shows what has been answered so far. */
 export function OpenShop({ onDone, onBack }: { onDone: () => Promise<void>; onBack?: () => void }) {
   const [step, setStep] = useState(0);
@@ -84,17 +91,21 @@ export function OpenShop({ onDone, onBack }: { onDone: () => Promise<void>; onBa
   useEffect(() => { setStage({ piles: [{ key: 'mine', kind: 'merchant', name: name.trim() || t('Your shop'), minor: 0, category: kind || 'other', turnover: 0 }], most: 0, about: 'open', books: 'level' }); }, [kind, name]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (step < 2) setStep(step + 1);
-    else void run(async () => { await post('/v1/setup', { shop_name: name.trim(), category: kind, owner_name: owner.trim(), login: login.trim(), password, promptpay_id: promptpay.trim() || null, code }); await onDone(); });
+    void run(async () => {
+      if (step === 1 && promptpay.trim() && !isPromptPay(promptpay)) throw new Error(refusal('invalid_promptpay', ''));
+      if (step < 2) { setStep(step + 1); return; }
+      await post('/v1/setup', { shop_name: name.trim(), category: kind, owner_name: owner.trim(), login: login.trim(), password, promptpay_id: promptpay.trim() || null, code });
+      await onDone();
+    });
   };
-  const back = step > 0 ? () => setStep(step - 1) : onBack;
+  const back = step > 0 ? () => void run(async () => setStep(step - 1)) : onBack; // What was wrong with this answer says nothing about the one before.
   return (
     <form className="door" onSubmit={submit}>
       <p className="caption">{t('Step {n} of {of}', { n: step + 1, of: 3 })}</p>
       {step === 0 && <><h2>{t('What do you sell?')}</h2><Kinds value={kind} onChange={setKind} /></>}
       {step === 1 && <><h2>{t('What is the name of your shop?')}</h2>
         <label>{t('Name of the shop')}<input autoFocus required value={name} maxLength={120} placeholder={t('Aunt Noi’s Mangoes')} onChange={e => setName(e.target.value)} /></label>
-        <label>{t('PromptPay number, if you have one')}<input value={promptpay} inputMode="tel" maxLength={20} placeholder="081 234 5678" onChange={e => setPromptpay(e.target.value)} /></label>
+        <label>{t('PromptPay number, if you have one')}<input value={promptpay} inputMode="tel" maxLength={20} placeholder="081 234 5678" onChange={e => setPromptpay(digits(e.target.value))} /></label>
         <p className="caption">{t('Transfers go straight to your own bank account. You can also enter it later.')}</p></>}
       {step === 2 && <><h2>{t('Who are you?')}</h2>
         <label>{t('Your name')}<input autoFocus required value={owner} maxLength={60} autoComplete="name" onChange={e => setOwner(e.target.value)} /></label>

@@ -1,19 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError, get, post, type Product, type SaleDetail, type SaleMethod } from '../api';
-import { date, many, t, tx } from '../i18n';
+import { ApiError, get, post, type Page, type Product, type Sale, type SaleDetail, type SaleMethod } from '../api';
+import { many, t, tx } from '../i18n';
 import { icons } from '../icons';
-import { Empty, Link, Load, forgetKey, go, keyFor, money, parseMoney, useAction, useLive, useRole, useSite } from '../ui';
+import { Empty, Link, Load, digits, forgetKey, go, keyFor, money, parseMoney, useAction, useLive, useRole, useSite, when } from '../ui';
 import { Picture } from './Picture';
 import { PaperWithTools, Qr, receiptNumber, receiptOf } from './Paper';
 import { AttachSlip, stateOf } from './Sales';
 import { Checklist, addSamples } from './Start';
-import { add, change, clear, discount, fresh, handfuls, park, refill, renew, resume, takenOff, useShop, useTill } from './till';
+import { add, bringBack, change, clear, count, discount, fresh, handfuls, park, refill, renew, resume, takenOff, throwAway, useShop, useTill, type Line } from './till';
 
 /** Goods on the left, the basket on the right. Everything a stall does all day happens here, with one press for each piece. */
 export function SellPage({ id }: { id?: string }) {
   const owner = useRole('merchant');
   const products = useLive(() => get<Product[]>('/v1/shop/products'), [], 20_000);
-  const { basket } = useTill();
+  const { basket, parked } = useTill();
+  // Whoever said "I have just sent it" is not forgotten while the next customer orders.
+  const unpaid = useLive(async () => (await get<Page<Sale>>(`/v1/shop/sales?state=OPEN&limit=${SHOWN + 1}`)).items, [id], 5000).data ?? [];
+  const later = parked.length + unpaid.length;
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const pieces = basket.lines.reduce((n, l) => n + l.quantity, 0), sum = fresh(basket.lines, products.data).reduce((n, l) => n + l.unit_minor * l.quantity, 0);
@@ -37,12 +40,18 @@ export function SellPage({ id }: { id?: string }) {
         </Load>
       </div>
       <section className={`panel till ${open || id ? 'open' : ''}`} aria-labelledby="till">
-        {id ? <Done key={id} id={id} onNext={() => { setOpen(false); go('/sell'); }} /> : <BasketView products={products.data} onChanged={products.refresh} onClose={() => setOpen(false)} />}
+        {id ? <Done key={id} id={id} onNext={() => { setOpen(false); go('/sell'); }} /> : <BasketView products={products.data} unpaid={unpaid} onChanged={products.refresh} onClose={() => setOpen(false)} />}
       </section>
+      {/* On a phone this bar is the only way to the basket, and so to everything that waits there. */}
       {!id && pieces > 0 && <button className="large pull" onClick={() => setOpen(true)}><span>{many(pieces, 'One piece', '{n} pieces')}</span><span className="amount">{money(sum)}</span><span>{t('Take payment')}</span></button>}
+      {!id && pieces === 0 && later > 0 && <button className="large pull plain" onClick={() => setOpen(true)}><span>{waits(later)}</span><span>{t('Show')}</span></button>}
     </>
   );
 }
+
+const SHOWN = 5;
+/** How many, as long as that is known: of the unpaid ones, only the newest are asked for. */
+const waits = (n: number) => (n > SHOWN ? t('Several bills are waiting') : many(n, 'One bill is waiting', '{n} bills are waiting'));
 
 function NoProducts({ owner, onAdded }: { owner: boolean; onAdded: () => Promise<void> }) {
   const { shop } = useShop();
@@ -73,9 +82,10 @@ function OtherPrice({ onAdd }: { onAdd: (name: string, minor: number) => void })
   );
 }
 
-function BasketView({ products, onChanged, onClose }: { products?: Product[]; onChanged: () => Promise<void>; onClose: () => void }) {
+function BasketView({ products, unpaid, onChanged, onClose }: { products?: Product[]; unpaid: Sale[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const { shop } = useShop();
-  const { basket, parked } = useTill();
+  const { basket, parked, emptied } = useTill();
+  const later = parked.length + unpaid.length;
   const lines = fresh(basket.lines, products);
   const sum = lines.reduce((n, l) => n + l.unit_minor * l.quantity, 0), off = takenOff(basket.discount, sum), total = sum - (off ?? 0);
   const [step, setStep] = useState<'basket' | 'cash' | 'card'>('basket');
@@ -105,7 +115,8 @@ function BasketView({ products, onChanged, onClose }: { products?: Product[]; on
     <>
       <div className="title top"><h2 id="till">{t('Basket')}</h2><button className="close round plain" aria-label={t('Close')} onClick={onClose}>{icons.close}</button></div>
       <p className="hint">{t('Press what the customer wants. It appears here, with the total.')}</p>
-      <Waiting parked={parked} />
+      {emptied && <div className="row" role="status"><span>{t('The basket was emptied.')}</span><button className="link" onClick={bringBack}>{t('Bring it back')}</button></div>}
+      <Waiting parked={parked} unpaid={unpaid} />
     </>
   );
   if (step === 'cash') return <Cash total={total} busy={busy} note={note} onBack={() => setStep('basket')} onPay={cash => void sell('CASH', { cash_received_minor: cash })} />;
@@ -120,13 +131,13 @@ function BasketView({ products, onChanged, onClose }: { products?: Product[]; on
   );
   return (
     <>
-      <div className="title top"><h2 id="till">{t('Basket')}</h2><span className="row"><button className="link" onClick={() => clear(basket.id)}>{t('Empty it')}</button><button className="close round plain" aria-label={t('Close')} onClick={onClose}>{icons.close}</button></span></div>
+      <div className="title top"><h2 id="till">{basket.name ?? t('Basket')}</h2><span className="row"><button className="link" onClick={throwAway}>{t('Empty it')}</button><button className="close round plain" aria-label={t('Close')} onClick={onClose}>{icons.close}</button></span></div>
       <ul className="basket" aria-label={t('Basket')}>{lines.map(l => (
         <li key={l.key} className={l.gone ? 'gone' : ''}><Picture of={l.picture} name={l.name} /><span className="what">{l.name}</span><span className="amount">{money(l.unit_minor * l.quantity)}</span>
-          <small>{l.gone ? t('No longer sold. Take it out.') : money(l.unit_minor)}</small><span className="pieces"><button className="round plain" aria-label={t('One {name} less', { name: l.name })} onClick={() => change(l.key, -1)}>{icons.minus}</button><b aria-label={many(l.quantity, 'One piece', '{n} pieces')}>{l.quantity}</b><button className="round plain" aria-label={t('One {name} more', { name: l.name })} onClick={() => change(l.key, 1)}>{icons.plus}</button></span></li>
+          <small>{l.gone ? t('No longer sold. Take it out.') : money(l.unit_minor)}</small><span className="pieces"><button className="round plain" aria-label={t('One {name} less', { name: l.name })} onClick={() => change(l.key, -1)}>{icons.minus}</button><Quantity line={l} /><button className="round plain" aria-label={t('One {name} more', { name: l.name })} onClick={() => change(l.key, 1)}>{icons.plus}</button></span></li>
       ))}</ul>
       {cut && <label className="inline cut">{t('Discount')}<input autoFocus={!basket.discount} value={basket.discount} placeholder={t('20 or 10%')} aria-invalid={off === null} onChange={e => { setCutting(true); discount(e.target.value); }} />{off ? <span className="amount">{money(-off)}</span> : off === null ? <span className="note bad">{t('Less than the total, please')}</span> : null}</label>}
-      {parking ? <ParkForm onDone={() => setParking(false)} />
+      {parking ? <ParkForm was={basket.name} onDone={() => setParking(false)} />
         : <div className="row">{!cut && <button className="link" onClick={() => setCutting(true)}>{t('Give a discount')}</button>}<button className="link" onClick={() => setParking(true)}>{t('Keep for later')}</button></div>}
       <p className="due"><span>{t('To pay')}</span><strong className="big">{money(total)}</strong></p>
       {sold === basket.id ? <div className="before" role="alert">
@@ -139,17 +150,33 @@ function BasketView({ products, onChanged, onClose }: { products?: Product[]; on
       </div>}
       {!shop.promptpay_id && <p id="no-promptpay" className="caption">{tx('To take transfers, {link} first.', { link: <Link to="/settings/payments">{t('enter your PromptPay number')}</Link> })}</p>}
       {note}
+      {later > 0 && <details className="later"><summary>{waits(later)}</summary><Waiting parked={parked} unpaid={unpaid} /></details>}
     </>
   );
 }
 
-/** Tables that are still eating, or somebody who went back for one more thing. */
-function Waiting({ parked }: { parked: ReturnType<typeof useTill>['parked'] }) {
-  if (parked.length === 0) return null;
-  return <section><h3>{t('Kept for later')}</h3><ul className="kept">{parked.map(p => <li key={p.id}><button className="plain" onClick={() => resume(p.id, t('No name'))}><strong>{p.name}</strong><span className="caption">{date(p.at, { hour: '2-digit', minute: '2-digit' })}</span><span className="amount">{money(p.lines.reduce((n, l) => n + l.unit_minor * l.quantity, 0))}</span></button></li>)}</ul></section>;
+/** Thirty eggs are typed, not pressed thirty times. */
+function Quantity({ line }: { line: Line }) {
+  const [typed, setTyped] = useState<string>();
+  useEffect(() => setTyped(undefined), [line.quantity]);
+  const type = (text: string) => { if (/^[1-9]\d{0,2}$/.test(text)) { setTyped(undefined); count(line.key, Number(text)); } else setTyped(text); };
+  return <input className="quantity" inputMode="numeric" maxLength={3} aria-label={t('How many {name}?', { name: line.name })} value={typed ?? line.quantity} onFocus={e => e.target.select()} onChange={e => type(digits(e.target.value))} onBlur={() => setTyped(undefined)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
 }
-function ParkForm({ onDone }: { onDone: () => void }) {
-  const [name, setName] = useState('');
+
+/** Tables that are still eating, somebody who went back for one more thing, and bills whose money nobody has seen yet. */
+function Waiting({ parked, unpaid }: { parked: ReturnType<typeof useTill>['parked']; unpaid: Sale[] }) {
+  return (
+    <>
+      {parked.length > 0 && <section><h3>{t('Kept for later')}</h3><ul className="kept">{parked.map(p => <li key={p.id}><button className="plain" onClick={() => resume(p.id, t('No name'))}><strong>{p.name}</strong><span className="caption">{when(p.at)}</span><span className="amount">{money(p.lines.reduce((n, l) => n + l.unit_minor * l.quantity, 0))}</span></button></li>)}</ul></section>}
+      {unpaid.length > 0 && <section><h3>{t('Not paid yet')}</h3>
+        <ul className="kept">{unpaid.slice(0, SHOWN).map(s => <li key={s.id}><Link to={`/sell/${s.id}`} className="button plain"><strong>{s.name}</strong><span className="caption">{when(s.created_at)}</span><span className="amount">{money(s.amount_minor)}</span></Link></li>)}</ul>
+        {unpaid.length > SHOWN && <p><Link to="/sales?state=OPEN">{t('Show all of them')}</Link></p>}
+      </section>}
+    </>
+  );
+}
+function ParkForm({ was = '', onDone }: { was?: string; onDone: () => void }) {
+  const [name, setName] = useState(was);
   return <form className="row cut" onSubmit={e => { e.preventDefault(); park(name.trim() || t('No name')); onDone(); }}><label className="inline">{t('Whose is it?')}<input autoFocus value={name} maxLength={40} placeholder={t('Table 4')} onChange={e => setName(e.target.value)} /></label><button>{t('Keep')}</button></form>;
 }
 

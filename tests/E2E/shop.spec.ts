@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
 // A day in a small shop, the way its owner lives it: open it, sell, take a transfer, hand out a receipt, give money back, count the drawer.
@@ -12,7 +13,7 @@ const watch = (page: Page) => {
 test.beforeEach(({ page }) => watch(page));
 test.afterEach(({ page }) => expect(problems.get(page), 'browser errors').toEqual([]));
 
-const stamp = () => `${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+const stamp = () => randomUUID().slice(0, 13);
 const password = `e2e ${stamp()} ${stamp()}`;
 const till = (page: Page) => page.locator('.till');
 const paper = (page: Page) => page.locator('.paper').first();
@@ -28,8 +29,12 @@ async function openShop(page: Page, promptpay = '') {
   await page.getByText('Fruit and desserts').click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Name of the shop').fill(shop);
+  await page.getByLabel(/^PromptPay number/).fill('081 234 567');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('.note.bad')).toContainText('10 digits'); // one is missing, and the field is still in sight
   await page.getByLabel(/^PromptPay number/).fill(promptpay);
   await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('.note.bad')).toHaveCount(0);
   await page.getByLabel('Your name').fill('Noi');
   await page.getByLabel('Sign-in name').fill(login);
   await page.getByLabel('Password').fill('short');
@@ -135,9 +140,97 @@ test('a bill waits while a table is still eating', async ({ page }) => {
   await page.reload();
   await till(page).getByRole('button', { name: /^Table 4/ }).click();
   await expect(till(page).locator('.basket li')).toHaveCount(1);
+  // They order more, and stay Table 4.
+  await tiles.nth(1).click();
+  await expect(till(page).getByRole('heading', { name: 'Table 4' })).toBeVisible();
+  await till(page).getByRole('button', { name: 'Keep for later' }).click();
+  await expect(page.getByLabel('Whose is it?')).toHaveValue('Table 4');
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
+  await till(page).getByRole('button', { name: /^Table 4/ }).click();
+  await expect(till(page).locator('.basket li')).toHaveCount(2);
   await till(page).getByRole('button', { name: 'Cash', exact: true }).click();
   await till(page).getByRole('button', { name: /^Exactly/ }).click();
   await expect(till(page).getByRole('heading', { name: 'Sold' })).toBeVisible();
+});
+
+test('a phone shows what waits: a kept bill, and a transfer that nobody has seen yet', async ({ page }) => {
+  await openShop(page, '0812345678');
+  await page.getByRole('button', { name: 'Start with examples and change them' }).click();
+  await page.setViewportSize({ width: 375, height: 740 });
+  const bar = page.getByRole('button', { name: /waiting/ });
+  await expect(bar).toHaveCount(0);
+  await tile(page, 'Mango sticky rice').click();
+  await page.getByRole('button', { name: /Take payment$/ }).click();
+  await till(page).getByRole('button', { name: 'Keep for later' }).click();
+  await page.getByLabel('Whose is it?').fill('Table 4, the family next to the window');
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
+  await till(page).getByRole('button', { name: 'Close' }).click();
+  await expect(bar).toContainText('One bill is waiting');
+
+  // The next customer says that the transfer is on its way, and steps aside.
+  await tile(page, 'Mango sticky rice').click();
+  await page.getByRole('button', { name: /Take payment$/ }).click();
+  await till(page).getByRole('button', { name: 'PromptPay' }).click();
+  await till(page).getByRole('button', { name: 'Next customer' }).click();
+  await expect(bar).toContainText('2 bills are waiting');
+  await expect(bar).toBeInViewport();
+  await bar.click();
+  await expect(till(page).getByRole('button', { name: /^Table 4/ })).toBeVisible();
+  expect(await page.locator('.kept strong').evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth + 1).length), 'names that run over the time').toBe(0);
+  await till(page).getByRole('link', { name: /Mango sticky rice/ }).click();
+  await till(page).getByRole('button', { name: 'The money has arrived' }).click();
+  await till(page).getByRole('button', { name: 'Next customer' }).click();
+  await expect(bar).toContainText('One bill is waiting');
+  await bar.click();
+  await till(page).getByRole('button', { name: /^Table 4/ }).click();
+  await till(page).getByRole('button', { name: 'Cash', exact: true }).click();
+  await till(page).getByRole('button', { name: /^Exactly/ }).click();
+  await till(page).getByRole('button', { name: 'Next customer' }).click();
+  await expect(tile(page, 'Mango sticky rice')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
+
+test('a number is typed, also with Thai digits, and an emptied basket comes back', async ({ page }) => {
+  await openShop(page);
+  await page.getByRole('button', { name: 'Start with examples and change them' }).click();
+  await tile(page, 'Mango sticky rice').click();
+  const each = Number(await till(page).locator('.basket small').first().innerText());
+  const pieces = till(page).getByLabel('How many Mango sticky rice?'), due = till(page).locator('.due strong');
+  const baht = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2 });
+  await pieces.fill('30');
+  await expect(due).toHaveText(baht(30 * each));
+  await till(page).getByRole('button', { name: 'One Mango sticky rice more' }).click();
+  await expect(pieces).toHaveValue('31');
+  await pieces.fill('๑๒');
+  await expect(due).toHaveText(baht(12 * each));
+  await pieces.fill('');
+  await till(page).getByRole('button', { name: 'Give a discount' }).click();
+  await expect(pieces).toHaveValue('12'); // nothing typed is no order
+  await till(page).getByLabel('Discount').fill('๒๐');
+  await expect(due).toHaveText(baht(12 * each - 20));
+
+  await till(page).getByRole('button', { name: 'Empty it' }).click();
+  await expect(till(page).locator('.basket')).toHaveCount(0);
+  await till(page).getByRole('button', { name: 'Bring it back' }).click();
+  await expect(due).toHaveText(baht(12 * each - 20));
+  // Once the next customer has begun, the old basket is gone for good.
+  await till(page).getByRole('button', { name: 'Empty it' }).click();
+  await tile(page, 'Mango sticky rice').click();
+  await expect(due).toHaveText(baht(each));
+  await till(page).getByRole('button', { name: 'One Mango sticky rice less' }).click();
+  await expect(till(page).getByRole('button', { name: 'Bring it back' })).toHaveCount(0);
+});
+
+test('while the list of people is still on its way, the sign-in page does not ask for a key', async ({ page }) => {
+  let answer = () => {};
+  const asked = new Promise<void>(go => { answer = go; });
+  await page.route('**/v1/sandbox/personas', async route => { await asked; await route.continue(); });
+  await page.goto('/');
+  await expect(page.getByRole('status')).toContainText('Loading');
+  await expect(page.getByLabel(/API key/)).toHaveCount(0);
+  answer();
+  await expect(page.getByRole('button', { name: /^Mango Stall/ })).toBeVisible();
+  await expect(page.getByText('Sign in with an API key')).toBeVisible();
 });
 
 test('two tabs are one counter, and a discount leaves with its customer', async ({ page }) => {

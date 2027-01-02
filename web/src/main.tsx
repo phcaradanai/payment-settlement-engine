@@ -10,7 +10,7 @@ import { icons } from './icons';
 import { SharedContext, type Shared } from './shared';
 import { applyTheme, nobodysMoney, pilesOf, pilesOfPayment, setLive, setStage, stage, useFocus, useStage } from './stage';
 import { Backdrop } from './Backdrop';
-import { Link, SessionContext, SiteContext, View, clock, go, useLive, useLocation, useSite } from './ui';
+import { Link, Load, SessionContext, SiteContext, View, clock, go, useLive, useLocation, useSite } from './ui';
 import { LedgerPage } from './pages/Ledger';
 import { OperationsPage } from './pages/Operations';
 import { PaymentsPage } from './pages/Payments';
@@ -45,7 +45,7 @@ const refusals: Record<string, Text> = {
 };
 
 function SignIn({ onDone, away }: { onDone: (s: Session) => void; away: boolean }) {
-  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [known, setPersonas] = useState<Persona[]>();
   const [token, setToken] = useState('');
   const site = useSite();
   const { query } = useLocation();
@@ -56,12 +56,12 @@ function SignIn({ onDone, away }: { onDone: (s: Session) => void; away: boolean 
   const setup = site.needs_setup || (opening && site.sign_up);
   useFocus(...look);
   useEffect(() => { if (site.sandbox) get<Persona[]>('/v1/sandbox/personas').then(setPersonas, () => setPersonas([])); }, [site.sandbox]);
-  const shops = personas.filter(p => p.role === 'merchant'), team = personas.filter(p => p.role !== 'merchant');
+  const personas = known ?? [], shops = personas.filter(p => p.role === 'merchant'), team = personas.filter(p => p.role !== 'merchant');
   useEffect(() => {
     if (setup) return;
     const others = shops.filter(p => p.name !== 'Mango Stall').map(p => ({ ...pilesOfPayment(nobodysMoney, { key: p.name, name: p.name, category: p.category ?? 'other' }, false)[2]! }));
     setStage({ piles: [...example(), ...others], books: 'level', most: 0, about: 'example' });
-  }, [personas, setup]); // eslint-disable-line
+  }, [known, setup]); // eslint-disable-line
   // A session in a cookie is invisible from here. Only the API can tell whether there is one.
   const company = site.single_sign_on;
   const arrive = async () => { const { name, role } = await get<Caller>('/v1/me'), session = { name, role, token: null }; saveSession(session); onDone(session); };
@@ -98,7 +98,7 @@ function SignIn({ onDone, away }: { onDone: (s: Session) => void; away: boolean 
     </form>
   );
   // A shop on its own computer has nothing to do with keys and companies.
-  const till = site.shop_accounts && !site.staff_keys && !company;
+  const till = site.shop_accounts && !site.staff_keys && !company, asking = site.sandbox && !known;
   return (
     <main className="signin">
       <section aria-labelledby="who" className="panel">
@@ -109,6 +109,8 @@ function SignIn({ onDone, away }: { onDone: (s: Session) => void; away: boolean 
         {refused && <p className="note bad" role="alert">{refusals[refused] ? t(refusals[refused]) : t('The sign-in did not finish. Try again.')}</p>}
         {away && !refused && <p className="note" role="status">{t('You were signed out because nothing happened here for a while, or because your day was over. Sign in again to go on where you were.')}</p>}
         {site.shop_accounts && !site.sandbox && <section><h2 id="who">{t('Sign in')}</h2><ShopSignIn onDone={arrive} onSignUp={site.sign_up ? () => setOpening(true) : undefined} /></section>}
+        {/* The ways in that need a name or a key are for the few. Alone on the page, they would look like the only ones. */}
+        {asking && <Load state={{}}>{null}</Load>}
         {shops.length > 0 && <section>
           <h2 id="who">{t('Step into a shop')}</h2>
           <ul className="personas" onMouseLeave={() => setLook([])}>{shops.map(person)}</ul>
@@ -120,8 +122,8 @@ function SignIn({ onDone, away }: { onDone: (s: Session) => void; away: boolean 
           <ul className="personas" onMouseLeave={() => setLook([])}>{team.map(person)}</ul>
         </section>}
         {company && <section><button className="large" onClick={toCompany}>{t('Sign in with {company}', { company })}</button></section>}
-        {site.shop_accounts && site.sandbox && <details><summary>{t('Sign in with a name and a password')}</summary><ShopSignIn onDone={arrive} /></details>}
-        {!till && (personas.length > 0 ? <details><summary>{t('Sign in with an API key')}</summary>{key}</details> : key)}
+        {site.shop_accounts && site.sandbox && !asking && <details><summary>{t('Sign in with a name and a password')}</summary><ShopSignIn onDone={arrive} /></details>}
+        {!till && !asking && (personas.length > 0 ? <details><summary>{t('Sign in with an API key')}</summary>{key}</details> : key)}
         {error && <p className="note bad" role="alert">{error}</p>}
       </section>
       <View>{!till && <p className="chip">{t('This is one card payment of 100.00 baht. On the left, what we hold: 100.00 at the card provider. On the right, whom it belongs to: 97.00 to Mango Stall, and 3.00 is our fee.')}</p>}</View>

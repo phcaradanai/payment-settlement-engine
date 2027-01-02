@@ -88,8 +88,8 @@ button, input, select { font: inherit; color: inherit; }
 button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.4rem 1.25rem; border: 0; border-radius: 999px; background: var(--press); color: var(--press-ink); font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
 button:hover, a.button:hover { background: var(--press-hover); }
 button:active, a.button:active { scale: 0.97; }
-button.plain { background: var(--raise); color: var(--ink); }
-button.plain:hover { background: var(--line); }
+button.plain, a.button.plain { background: var(--raise); color: var(--ink); }
+button.plain:hover, a.button.plain:hover { background: var(--line); }
 button.danger { color: var(--alarm); }
 button:disabled, button.plain:disabled { background: var(--raise); color: var(--soft); scale: none; cursor: default; }
 button.link { display: inline; min-height: 0; padding: 0; background: none; color: inherit; border-radius: 4px; font-weight: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 0.2em; }

@@ -99,7 +99,9 @@ export const forgetKey = (intention: string) => keys.delete(intention);
 
 // ---- Formatting ----
 export const money = (minor: number) => `${minor < 0 ? '\u2212' : ''}${Math.floor(Math.abs(minor) / 100).toLocaleString('en-US')}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
-export const parseMoney = (text: string) => { const m = /^\s*(\d{1,8})(?:\.(\d{1,2}))?\s*$/.exec(text.replaceAll(',', '')); return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null; };
+/** A Thai keyboard has digits of its own, and they mean the same. */
+export const digits = (text: string) => text.replace(/[๐-๙]/g, d => String(d.charCodeAt(0) - 0x0e50));
+export const parseMoney = (text: string) => { const m = /^\s*(\d{1,8})(?:\.(\d{1,2}))?\s*$/.exec(digits(text).replaceAll(',', '')); return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null; };
 export const time = (iso: string | null) => (iso ? date(iso, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
 /** In a list the hour says enough about today, and the day about everything before. What is opened gives the full time. */
 export const when = (iso: string) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? date(d, { hour: '2-digit', minute: '2-digit' }) : date(d, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };

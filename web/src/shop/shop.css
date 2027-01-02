@@ -67,7 +67,7 @@ form.tile.other .row { justify-content: space-between; }
 .basket .amount { text-align: right; }
 .basket .gone { color: var(--alarm); }
 .pieces { display: inline-flex; align-items: center; gap: 0.15rem; }
-.pieces b { min-width: 1.6rem; text-align: center; font-size: 1.0625rem; }
+.pieces input.quantity { width: 3rem; min-height: 2.5rem; padding: 0.2rem; border-color: var(--line); border-radius: 12px; text-align: center; font-size: 1.0625rem; font-weight: 650; }
 .pieces button.round { width: 2.5rem; min-height: 2.5rem; }
 .due { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; max-width: none; margin-top: auto; padding-top: 0.5rem; }
 .due .big { font-size: 2.75rem; }
@@ -89,7 +89,8 @@ form.tile.other .row { justify-content: space-between; }
 .handfuls button:first-child { grid-column: 1 / -1; }
 .till form.row label input { width: 8rem; }
 .kept { display: grid; gap: 0.5rem; }
-.kept button { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.75rem; width: 100%; min-height: 3.5rem; border-radius: 16px; text-align: left; }
+.kept :is(button, .button) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.75rem; width: 100%; min-height: 3.5rem; border-radius: 16px; text-align: left; }
+.kept strong { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; white-space: normal; }
 .show { display: grid; justify-items: center; gap: 0.35rem; padding: 1.1rem; border-radius: 22px; background: var(--raise); text-align: center; }
 .qr { display: block; width: min(100%, 15rem); aspect-ratio: 1; border-radius: 12px; }
 .show .qr { width: min(100%, 17rem); }

@@ -112,6 +112,41 @@ public sealed class SaleTests(PseSystem system) : IClassFixture<PseSystem>
     }
 
     [Fact]
+    public async Task A_card_that_is_accepted_late_is_still_charged_although_nobody_is_waiting()
+    {
+        const string late = "authorize:timeout,authorize:no_webhook"; // only the worker's lookup finds out
+        var (_, user) = await ShopAsync();
+        async Task<string> Seen(Guid id) => State(await user.Get($"/v1/shop/sales/{id}"));
+        Task<int> Backdate(Guid id) => system.Db.App.ExecuteAsync("update pay.attempt set created_at = created_at - interval '20 minutes' where intent_id = @id", new { id });
+
+        // These four stay with a person: wanted that way, too long ago, refused by the provider, and a payment that the shop's own server made.
+        var held = Id((await Sell(user, "CARD", 1_000, Line("Deposit", 1_000), collect: "HOLD", scenario: late)).Expect(201));
+        var old = Id((await Sell(user, "CARD", 2_000, Line("Yesterday", 2_000), scenario: late)).Expect(201));
+        Assert.Equal(1, await Backdate(old));
+        var refused = Id((await Sell(user, "CARD", 3_000, Line("Refused", 3_000), scenario: "capture:decline")).Expect(201));
+        var own = await user.AuthorizedAsync(4_000);
+        (await user.Post($"/v1/shop/sales/{own}/receipt")).Expect(200);
+
+        var now = Id((await Sell(user, "CARD", 5_000, Line("Basket", 5_000), scenario: late)).Expect(201));
+        var link = (await Sell(user, "CARD", 6_000, Line("Delivery", 6_000), collect: "LINK", scenario: late)).Expect(201);
+        await system.Anonymous.Post($"/v1/receipts/{Token(link)}/pay");
+        // Nobody presses anything from here on. The page only looks.
+        foreach (var id in new[] { now, Id(link) })
+        {
+            await PseSystem.WaitAsync("the late card to be charged", async () => await Seen(id) == "PAID", 30);
+            Assert.Single(await system.ProviderOperationsAsync(id, "CAPTURE"));
+        }
+        foreach (var id in new[] { held, old, refused, own }) await PseSystem.WaitAsync("a person to be asked", async () => await Seen(id) == "HELD");
+        await Task.Delay(4_000); // longer than the worker leaves a sale to whoever asked for it
+        foreach (var id in new[] { held, old, own })
+        {
+            Assert.Equal("HELD", await Seen(id));
+            Assert.Empty(await system.ProviderOperationsAsync(id, "CAPTURE"));
+        }
+        Assert.Equal(("HELD", 1), (await Seen(refused), await system.ScalarAsync("select count(*) from pay.attempt where intent_id = @refused and operation = 'CAPTURE'", new { refused })));
+    }
+
+    [Fact]
     public async Task A_card_can_be_held_first_or_paid_by_the_customer_from_a_link()
     {
         var (_, user) = await ShopAsync();

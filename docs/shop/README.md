@@ -30,7 +30,9 @@ Before the first transfer from a customer, enter the PromptPay number under Sett
 ## Every day
 
 - **A transfer counts when you have seen it in your banking app.** Pictures of slips can be faked. This program cannot see your bank account.
-- "Keep for later" parks a basket under a name. It lives in the browser of that computer only.
+- Large numbers are typed: press the number in the basket. An emptied basket can be brought back until the next customer begins.
+- "Keep for later" parks a basket under a name, which stays when the table orders more. It lives in the browser of that computer only.
+- A transfer that has not been seen yet does not hold up the queue. Press "Next customer"; the bill waits on the selling page.
 - "Give money back" notes a refund. Cash and transfers are returned by hand. Say whether the money came out of the drawer, or the count will not match.
 - A photo of a transfer slip can be kept with the sale, for 90 days.
 - Money taken out of the drawer needs a reason. The owner sees who took it, when and what for.

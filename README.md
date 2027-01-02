@@ -99,7 +99,7 @@ Measured from 2026-12-30 to 2027-01-01 on one laptop, with synthetic transaction
 
 | Check | Result |
 |---|---|
-| Automated tests | 485 passed: 174 unit, 235 integration on real PostgreSQL and Kafka, 27 contract, 10 crash, 39 browser |
+| Automated tests | 489 passed: 174 unit, 236 integration on real PostgreSQL and Kafka, 27 contract, 10 crash, 42 browser |
 | A shop, from installing to moving to another computer | Sold, backed up, refused two damaged backups and noticed two failed ones, restored, opened again elsewhere with every sale, served over https |
 | One capture sent 100 times at once | 1 capture at the provider, 1 journal |
 | 43 load runs, up to 250 requests/s | 0 unbalanced journals, 0 duplicate captures, 0 broken invariants |
@@ -124,6 +124,7 @@ The earlier version threw away its query plans after every request and held shar
 | Same key, other amount | Refused, first request unchanged | `The_same_key_with_another_body_or_payment_is_refused_and_changes_nothing` |
 | Refunds racing past the captured amount | Only the legal total succeeds | `Concurrent_refunds_cannot_exceed_the_capture` |
 | Provider accepts, reply gets lost | Pending, then resolved once | `An_unknown_capture_is_reported_as_pending_and_resolved_exactly_once` |
+| A card is accepted after the till stopped waiting | The sale is still charged, once. After 15 minutes a person decides | `A_card_that_is_accepted_late_is_still_charged_although_nobody_is_waiting` |
 | Webhooks twice, late or contradicting | One effect, no illegal state | `Duplicate_and_late_webhooks_change_nothing` |
 | Process killed after the provider accepted | Recovered from the stored attempt | `Killing_the_api_during_a_capture_ends_in_exactly_one_capture` |
 | Process killed after the journal, before the answer | A retry returns the stored answer | same test, other crash point |

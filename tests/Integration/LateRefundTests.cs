@@ -127,15 +127,18 @@ public sealed class LateRefundTests(PseSystem system) : IClassFixture<PseSystem>
         await system.WaitForBatchAsync((await system.SettleAsync(id)).Id, "PAID");
         await user.CapturedAsync(10_000);
         await system.ReconcileAsync();
-        (await user.Refund(first)).Expect(202);
+        var refund = user.Refund(first);
         await using (var c = await system.Db.Owner.OpenAsync())
         {
-            // The answer cannot be booked while this row is locked.
+            // The answer cannot be booked while this row is locked. Locked while the provider is still being asked: once the caller
+            // has its 202, the worker needs only a moment to find the answer.
             await using var hold = await c.BeginTransactionAsync();
-            await using (var command = new Npgsql.NpgsqlCommand($"select 1 from pay.attempt where merchant_id = '{id}' and operation = 'REFUND' and status in ('PENDING', 'UNKNOWN') for update", c, hold)) Assert.NotNull(await command.ExecuteScalarAsync());
+            await using (var command = new Npgsql.NpgsqlCommand($"select 1 from pay.attempt where merchant_id = '{id}' and operation = 'REFUND' and status in ('PENDING', 'UNKNOWN') for update", c, hold))
+                await PseSystem.WaitAsync("the refund to be written down", async () => await command.ExecuteScalarAsync() is not null);
             Assert.Equal("refund_unconfirmed", (await system.Operator.Post("/v1/admin/settlements", new { merchant_id = id })).Expect(409).Code);
             await hold.RollbackAsync();
         }
+        (await refund).Expect(202);
         await PseSystem.WaitAsync("the refund to be booked", async () => await OwedAsync(id) == 9_700);
         Assert.Equal("owed_by_merchant", (await system.Operator.Post("/v1/admin/settlements", new { merchant_id = id })).Expect(422).Code);
         await user.CapturedAsync(20_000);

@@ -31,7 +31,7 @@ export function Help() {
     [t('How do I know that a transfer has arrived?'), t('Look into the app of your bank. This program cannot see your bank account. Press "The money has arrived" only after you have seen it there.')],
     [t('A customer wants money back'), t('Open Receipts, press the sale, then "Give money back". Cash and transfers you return yourself, and this program notes it down.')],
     [t('How do I print a receipt?'), t('Open the receipt and press Print. Any printer that this computer knows will do, also a small one for 80 mm paper.')],
-    [t('Somebody ordered and pays later'), t('Fill the basket, then press "Keep for later" and give it a name, such as Table 4. It waits on this computer until you press it again.')],
+    [t('Somebody ordered and pays later'), t('Fill the basket, then press "Keep for later" and give it a name, such as Table 4. It waits on this computer until you press it again. If they order more, add it and keep the bill again: the name stays.')],
     ...(sandbox ? [] : [
       [t('Where is my data?'), local ? t('On this computer. A backup is written every day into the folder shop-files, under backups. Copy it to a USB stick now and then.') : t('On the server where this program runs. Whoever runs it can tell you about its backups.')],
       ...(local ? [[t('Can I use my phone, or a second till?'), t('This installation answers only on this computer. To reach it from elsewhere, it has to run on a server with an address of its own. The guide shows how.')]] : []),

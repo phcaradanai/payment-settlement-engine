@@ -51,6 +51,7 @@ public static class WorkerApp
         var poll = TimeSpan.FromMilliseconds(options.PollMs);
         Loop(builder, "webhooks", poll, (s, ct) => s.GetRequiredService<WebhookInbox>().ProcessAsync(100, ct));
         Loop(builder, "recovery", poll, (s, ct) => s.GetRequiredService<AttemptEngine>().RecoverAsync(50, ct));
+        Loop(builder, "sales", TimeSpan.FromSeconds(1), async (s, ct) => { await s.GetRequiredService<SaleService>().FinishAsync(ct); return 0; });
         Loop(builder, "settlement", poll, async (s, ct) => await s.GetRequiredService<SettlementService>().ExecuteNextAsync(ct) ? 1 : 0);
         Loop(builder, "outbox", poll, (s, ct) => s.GetRequiredService<OutboxRelay>().RelayAsync(500, ct));
         Loop(builder, "notifications", poll, (s, ct) => s.GetRequiredService<NotificationSender>().SendDueAsync(100, ct));

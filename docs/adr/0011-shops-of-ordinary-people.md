@@ -14,6 +14,8 @@ Before building, we looked at what comparable tills offer: [Loyverse](https://lo
 
 **A sale is not a payment.** `pay.sale` holds what was sold, to the piece, with the name, price and picture of that moment. A card sale also has a payment, under the same ID, and everything said about payments still holds. Cash and transfers have none, and **never reach the ledger**: that ledger says whose money *we* hold, and this money was never ours. `verify_invariants()` checks sales, refunds and drawers with rules of their own.
 
+**A card that is accepted late is still charged.** A card sale takes two steps at the provider, accepting the card and taking the money. If the first answer comes after the till has stopped waiting, the worker takes the second step. It does so for 15 minutes. Later the customer may have paid in another way, so the sale waits for a person. We learned this from a browser test on a busy computer: the amount stayed reserved on the card, the customer saw a bill without a word, and the shop would have had to notice by itself.
+
 **A transfer counts when a person has seen it.** The program cannot look into a bank account. It says so, keeps the sale open, and never takes a photo of a slip as proof. Photos of slips are kept for 90 days, long enough for a customer who comes back with a question. Banks sell notices of incoming transfers to businesses; that would be an adapter like the one for cards.
 
 **The QR code is made here,** by the published EMVCo rules, with a checksum, and tested against examples from others. In the demo it leads to a number that belongs to nobody, so that no visitor can send real money to anyone.
