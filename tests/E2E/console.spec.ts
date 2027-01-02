@@ -17,7 +17,16 @@ async function signIn(page: Page, name: string) {
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 }
 
+/** The programmers' pages of a shop. They stand behind its settings, out of the way of whoever sells. */
+async function forProgrammers(page: Page, what: 'Payments' | 'Notifications') {
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'For programmers' }).click();
+  await list(page, 'For programmers').getByRole('link', { name: what }).click();
+  await expect(page.getByRole('heading', { name: what, level: 1 })).toBeVisible();
+}
+
 async function pay(page: Page, reference: string, amount: string, scenario = 'answer normally') {
+  if (!new URL(page.url()).pathname.startsWith('/payments')) await forProgrammers(page, 'Payments');
   await page.getByLabel('Order reference').fill(reference);
   await page.getByRole('textbox', { name: 'Amount in baht', exact: true }).fill(amount);
   await page.getByLabel('The simulated provider should').selectOption({ label: scenario });
@@ -49,7 +58,7 @@ test('a merchant takes a payment and refunds part of it, and only legal buttons 
   await expect(detail(page).getByText('970.00')).toBeVisible(); // 1,000.00 kept, minus 3 %
   await page.getByLabel('Refund amount in baht').fill('1000.01');
   await page.getByRole('button', { name: 'Refund', exact: true }).click();
-  await expect(detail(page).getByRole('status')).toContainText(/refund/i);
+  await expect(detail(page).getByRole('status')).toContainText('That is more than the customer paid.');
   await expect(detail(page).getByText('970.00')).toBeVisible();
 });
 
@@ -92,6 +101,11 @@ async function capture(page: Page, merchant: string, times: number) {
   await page.getByRole('button', { name: 'Sign out' }).click();
   return order;
 }
+/** With this many shops there is a list to choose from. Each name is followed by what can be paid. */
+async function forShop(page: Page, name: string) {
+  const all = page.getByRole('combobox', { name: 'Merchant' });
+  await all.selectOption(await all.getByRole('option', { name: new RegExp(`^${name}`) }).getAttribute('value'));
+}
 async function importStatement(page: Page, quality: string) {
   await page.getByRole('link', { name: 'Reconciliation' }).click();
   await page.getByLabel('From the simulated provider').selectOption({ label: quality });
@@ -106,7 +120,7 @@ test('a confirmed payment is settled by two people; a statement with mistakes be
   await signIn(page, 'Olivia');
   await importStatement(page, 'a correct statement');
   await page.getByRole('link', { name: 'Settlement', exact: true }).click();
-  await page.getByRole('group', { name: 'Merchant' }).getByText('Mango Stall').click();
+  await forShop(page, 'Mango Stall');
   await page.getByRole('button', { name: /^Prepare \d/ }).click();
   await expect(page).toHaveURL(/\/settlement\/.+/);
   await expect(detail(page).getByText('Waiting for approval')).toBeVisible();
@@ -121,6 +135,7 @@ test('a confirmed payment is settled by two people; a statement with mistakes be
 
   // The shop sees that its money has come. It can still refund, and is told where that money will come from.
   await signIn(page, 'Mango Stall');
+  await forProgrammers(page, 'Payments');
   await page.getByRole('link', { name: order }).click();
   await expect(detail(page).getByText(/^Paid out on/)).toBeVisible();
   await expect(detail(page).getByText('A refund is taken from your next payout.')).toBeVisible();
@@ -256,7 +271,7 @@ test('an approver decides how much a merchant may owe, and an operator only read
 
 test('a merchant sends a test to their server and sees the answer', async ({ page }) => {
   await signIn(page, 'Mango Stall');
-  await page.getByRole('link', { name: 'Notifications' }).click();
+  await forProgrammers(page, 'Notifications');
   await expect(page.getByLabel('Address')).not.toHaveValue('');
   await expect(page.getByText(/^whsec_/)).toHaveCount(0); // not on the screen until someone asks for it
   await page.getByRole('button', { name: 'Show the secret' }).click();
@@ -322,15 +337,17 @@ test('a page that nobody touches says so, and an ended session explains itself',
 
 test('a wrong key is refused in plain words', async ({ page }) => {
   await page.goto('/');
+  await page.getByText('Sign in with an API key').click();
   await page.getByLabel('Or paste an API key').fill('pse_wrong_000000000000');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Choose who you are' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sell, get paid, keep the receipt' })).toBeVisible();
 });
 
 test('a pasted key works with the rights of its owner', async ({ page }) => {
   await page.goto('/');
   const people: { name: string; token: string }[] = await page.evaluate(async () => (await fetch('/v1/sandbox/personas')).json());
+  await page.getByText('Sign in with an API key').click();
   await page.getByLabel('Or paste an API key').fill(people.find(p => p.name === 'Olivia')!.token);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.locator('.who')).toContainText('OliviaOperator');
@@ -371,7 +388,7 @@ test('answers that take longer than the refresh interval still reach the page', 
 test('a settlement can stop at an earlier time, and a statement file needs the time it is complete up to', async ({ page }) => {
   await signIn(page, 'Olivia');
   await page.getByRole('link', { name: 'Settlement', exact: true }).click();
-  await page.getByRole('group', { name: 'Merchant' }).getByText('Quiet Bookshop').click();
+  await forShop(page, 'Quiet Bookshop');
   await expect(list(page, 'Payments in this settlement').getByRole('listitem').first()).toBeVisible();
   await page.getByLabel('Payments captured until').fill('2020-01-01T00:00');
   await expect(page.getByText('Choose a later time')).toBeVisible();
@@ -502,6 +519,8 @@ test('every page fits a phone', async ({ page }) => {
   await page.getByRole('link', { name: 'Audit trail' }).click();
   const audit = page.getByRole('region', { name: 'Audit trail' }).last();
   await expect(audit.getByRole('row').nth(1)).toBeVisible();
+  // The longest words that can stand in one row, whatever happened on this copy today.
+  await audit.locator('tbody tr').first().evaluate(r => { r.children[1].textContent = 'Bookshop'; r.children[2].textContent = 'Reconciliation'; r.children[4].lastElementChild!.lastChild!.textContent = 'Conflict'; });
   expect(await audit.evaluate(e => e.scrollWidth - e.clientWidth), 'the table is cut off').toBeLessThanOrEqual(0);
   const hidden = audit.getByRole('columnheader', { includeHidden: true });
   const shown = await audit.getByRole('columnheader').count();

@@ -9,9 +9,13 @@ namespace Pse.Api;
 public sealed record RequiredRoles(string[] Roles);
 
 /// <summary>Requests per second: one budget per merchant or staff member once the key is verified, and a wider one per address before that.</summary>
-public sealed class RateLimits(int perSecond, int perAddress)
+/// <param name="signIns">Passwords that one address may try in a minute, whichever names it tries them with.</param>
+public sealed class RateLimits(int perSecond, int perAddress, int signIns)
 {
+    public const string SignIn = "sign-in";
     public int PerAddress => perAddress;
+    public RateLimitPartition<string> SignIns(IPAddress? address) => RateLimitPartition.GetTokenBucketLimiter(NameOf(address),
+        _ => new TokenBucketRateLimiterOptions { TokenLimit = signIns, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromMinutes(1) / signIns, QueueLimit = 0 });
 
     // By merchant and not by key, so rotating keys does not buy a fresh budget.
     private readonly PartitionedRateLimiter<Actor> callers = PartitionedRateLimiter.Create<Actor, string>(a => Partition(a.MerchantId?.ToString() ?? $"{a.Role}:{a.Name}", perSecond));
@@ -31,10 +35,10 @@ public sealed class RateLimits(int perSecond, int perAddress)
 
 /// <summary>
 /// Authenticates everything under /v1 unless the endpoint opts out, then checks the role the endpoint asks for.
-/// Merchants send an API key. Staff have a session, see <see cref="StaffSignIn"/>. A request with a key is judged by the key alone.
+/// A merchant's server sends an API key. Staff have a session, see <see cref="StaffSignIn"/>, and so do the people of a shop, see <see cref="ShopAccounts"/>. A request with a key is judged by the key alone.
 /// An endpoint that forgets to declare its roles is closed, not open.
 /// </summary>
-public sealed class AuthMiddleware(RequestDelegate next, AccessService access, StaffSessions sessions, RateLimits limits)
+public sealed class AuthMiddleware(RequestDelegate next, AccessService access, StaffSessions sessions, ShopAccounts shops, RateLimits limits)
 {
     public async Task InvokeAsync(HttpContext context)
     {
@@ -43,12 +47,14 @@ public sealed class AuthMiddleware(RequestDelegate next, AccessService access, S
 
         var header = context.Request.Headers.Authorization.ToString();
         var token = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header[7..].Trim() : null;
-        var cookie = header.Length == 0 ? context.Request.Cookies[StaffSignIn.Cookie] : null;
+        var (staff, shop) = header.Length == 0 ? (context.Request.Cookies[StaffSignIn.Cookie], context.Request.Cookies[ShopEndpoints.Cookie]) : (null, null);
+        var hasSession = staff is not null || shop is not null;
         // The console asks for news all day. Only what a person did keeps a session open, or an abandoned screen would never lock.
         var byPerson = !HttpMethods.IsGet(context.Request.Method) || context.Request.Headers.ContainsKey(StaffSignIn.PersonHeader);
-        var (actor, failure) = cookie is null ? await access.AuthenticateAsync(token, context.TraceIdentifier, context.RequestAborted)
-            : (await sessions.AuthenticateAsync(cookie, byPerson, context.TraceIdentifier, context.RequestAborted), AccessService.Failure.None);
-        if (cookie is not null && !StaffSignIn.IsFromOwnPage(context.Request))
+        var (actor, failure) = hasSession ? (null, AccessService.Failure.None) : await access.AuthenticateAsync(token, context.TraceIdentifier, context.RequestAborted);
+        if (staff is not null) actor = await sessions.AuthenticateAsync(staff, byPerson, context.TraceIdentifier, context.RequestAborted);
+        if (actor is null && shop is not null) actor = await shops.AuthenticateAsync(shop, byPerson, context.TraceIdentifier, context.RequestAborted);
+        if (hasSession && !StaffSignIn.IsFromOwnPage(context.Request))
         {
             Telemetry.AuthFailures.Add(1, new KeyValuePair<string, object?>("reason", "cross_site"));
             await ApiApp.WriteProblemAsync(context, 403, "cross_site_request", "A signed-in browser may only change something from a page of this console.");

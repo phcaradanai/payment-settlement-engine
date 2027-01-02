@@ -14,7 +14,7 @@ namespace Pse.Api;
 
 public sealed class SandboxOptions
 {
-    public sealed class Persona { public string Name { get; set; } = ""; public string Role { get; set; } = ""; public string Token { get; set; } = ""; }
+    public sealed class Persona { public string Name { get; set; } = ""; public string Role { get; set; } = ""; public string Token { get; set; } = ""; public string? Category { get; set; } }
     /// <summary>Turns on the demo sign-in list and the "ask the simulator for a statement" helper. Refused in Production.</summary>
     public bool Enabled { get; set; }
     public Persona[] Personas { get; set; } = [];
@@ -29,9 +29,10 @@ public static partial class ApiApp
         builder.Configuration.AddPseSecrets();
         ProductionRules.Require(builder.Configuration, builder.Environment.EnvironmentName, ProductionRules.Part.Api);
         var http = builder.Configuration.GetSection("Http").Get<HttpOptions>() ?? new HttpOptions();
-        var requireHttps = http.RequireHttps || Installation.IsProduction(builder.Environment.EnvironmentName);
+        // A shop that only its own computer can reach has nobody on the way who could listen.
+        var requireHttps = http.RequireHttps || (Installation.IsShop(builder.Environment.EnvironmentName) ? !Installation.IsOnlyThisComputer(builder.Configuration["AllowedHosts"]) : Installation.IsProduction(builder.Environment.EnvironmentName));
         var sandbox = builder.Configuration.GetSection("Sandbox").Get<SandboxOptions>() ?? new SandboxOptions();
-        var limits = new RateLimits(builder.Configuration.GetValue("RateLimit:PerSecond", 50), builder.Configuration.GetValue("RateLimit:PerAddress", 1000));
+        var limits = new RateLimits(builder.Configuration.GetValue("RateLimit:PerSecond", 50), builder.Configuration.GetValue("RateLimit:PerAddress", 1000), builder.Configuration.GetValue("RateLimit:SignInsPerMinute", 20));
 
         builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize = 11 * 1024 * 1024; k.AddServerHeader = false; });
         builder.AddPseTelemetry("api");
@@ -58,7 +59,8 @@ public static partial class ApiApp
         builder.Services.AddSingleton(limits);
         builder.Services.AddRateLimiter(o =>
         {
-            o.OnRejected = async (context, _) => await RejectAsync(context.HttpContext);
+            o.OnRejected = async (context, _) => await RejectAsync(context.HttpContext, context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait) ? wait : TimeSpan.Zero);
+            o.AddPolicy(RateLimits.SignIn, context => limits.SignIns(context.Connection.RemoteIpAddress));
             // Before the key is checked, only the address is known for certain. A limit per claimed key would let a stranger use up
             // someone else's, or escape it by inventing new ones. The provider's webhooks are signed and not limited here.
             o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
@@ -91,7 +93,7 @@ public static partial class ApiApp
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
                 if (requireHttps && context.Request.IsHttps) headers.StrictTransportSecurity = "max-age=31536000; includeSubDomains";
                 headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-                if (context.Request.Path.StartsWithSegments("/v1")) headers.CacheControl = "no-store";
+                if (context.Request.Path.StartsWithSegments("/v1") && headers.CacheControl.Count == 0) headers.CacheControl = "no-store";
                 return Task.CompletedTask;
             });
             return next(context);
@@ -125,8 +127,9 @@ public static partial class ApiApp
         app.MapGet("/health/ready", async () => await readiness.IsReadyAsync() ? Results.Ok("ok") : Results.Text("waiting for migrations", statusCode: 503)).ExcludeFromDescription();
         app.MapOpenApi();
         MerchantEndpoints.Map(app);
+        ShopEndpoints.Map(app);
         AdminEndpoints.Map(app);
-        StaffSignIn.Map(app, sso, app.Services.GetRequiredService<AccessOptions>(), app.Services.GetRequiredService<ProviderOptions>());
+        StaffSignIn.Map(app, sso, app.Services.GetRequiredService<AccessOptions>(), app.Services.GetRequiredService<ProviderOptions>(), app.Services.GetRequiredService<ShopOptions>());
         SandboxEndpoints.Map(app, sandbox);
         return app;
     }
@@ -159,9 +162,9 @@ public static partial class ApiApp
     [GeneratedRegex(@"missing required properties including: (.+)\.$")] private static partial Regex MissingFields();
     [GeneratedRegex(@"^The JSON property ('.+?') could not be mapped")] private static partial Regex UnknownField();
 
-    public static Task RejectAsync(HttpContext context)
+    public static Task RejectAsync(HttpContext context, TimeSpan wait = default)
     {
-        context.Response.Headers.RetryAfter = "1";
+        context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
         return WriteProblemAsync(context, 429, "rate_limited", "Too many requests. Wait and retry with the same Idempotency-Key.");
     }
 

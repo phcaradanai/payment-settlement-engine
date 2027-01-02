@@ -1,30 +1,60 @@
 import {
-  AdditiveBlending, BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry, DirectionalLight, DoubleSide, ExtrudeGeometry, Float32BufferAttribute, Fog, Group, HemisphereLight, InstancedMesh, LatheGeometry, MathUtils, Matrix4, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, type Object3D, PCFShadowMap, PMREMGenerator, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion, Raycaster, Scene, Shape, Sprite, SpriteMaterial, Vector2, Vector3, WebGLRenderer,
+  AdditiveBlending, Box3, BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, DirectionalLight, ExtrudeGeometry, Float32BufferAttribute, Fog, Group, HemisphereLight, InstancedMesh, LatheGeometry, MathUtils, Matrix4, Mesh,
+  MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, type Object3D, PCFShadowMap, PMREMGenerator, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, Raycaster, Scene, Shape, ShapeGeometry, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Pile, Stage } from '../stage';
-import { building, heights, lampPost, tree } from './buildings';
+import { type Size, building, bush, dress, lampPost, tree } from './buildings';
 import { Kit, drawn, lamp, lightUp, paint } from './kit';
 
 const FOV = 24, MAX_COINS = 1400, COIN = { r: 0.36, h: 0.15 };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const { damp, clamp, lerp } = MathUtils;
 
-/** What we hold stands left of the centre line, what we owe stands right of it. The coins lie between a building and the line, so the line has the whole balance on its two sides. */
-const apart = (rows: number, mango: boolean) => Math.min(mango ? 5.1 : 7.2, 15.3 / Math.max(1, rows - 1));
-const lot = (row: number, rows: number, mango: boolean): [x: number, z: number, turn: number] => [mango ? 5.3 : -5.4, (row - (rows - 1) / 2) * apart(rows, mango) - 0.3, mango ? -0.16 : 0.16];
+/**
+ * Who stands where. What we hold stands left of the centre line, what we owe stands right of it, in up to three columns once there are many shops.
+ * The coins always lie between a building and the line, so the line has the whole balance on its two sides.
+ */
+interface Lot { x: number; z: number; turn: number; tray: number; tile: number; w: number; deep: number }
+interface Plan { lots: Map<string, Lot>; free: Lot[]; hold: number; owe: number; half: number; many: boolean; columns: number }
+const pitchOf = (rows: number) => (rows > 5 ? 4.45 : rows > 4 ? 4.7 : 5.1);
+/** The number of columns that shows the shops largest in the free part of the page. The town does not move house for a small gain. */
+function columnsFor(owe: number, room: { w: number; h: number }, now: number) {
+  const scale = (c: number) => { const rows = Math.ceil(owe / c); return Math.min(room.w / (12 + c * 7.25), room.h / (rows * pitchOf(rows) * 0.84 + 3)); };
+  let best = owe > 6 ? 2 : 1;
+  if (owe > 6 && scale(3) > scale(2) * 0.97) best = 3; // further apart, and so easier to tell from each other
+  return now && best !== now && owe > (now - 1) * 6 && scale(best) < scale(now) * 1.25 && (owe > 6) === (now > 1) ? now : best;
+}
+function plan(piles: Pile[], columns: number): Plan {
+  const owe = piles.filter(isMango), hold = piles.filter(p => !isMango(p)), many = columns > 1, rows = Math.ceil(owe.length / columns);
+  const pitch = pitchOf(rows), wide = many ? 7.25 : 8.2, half = Math.max(rows * pitch / 2, 2.6), apart = clamp(rows * pitch / 2.8, 7.2, 10.5);
+  const at = (row: number, column: number): Lot => ({ x: (many ? 5.05 : 5.3) + column * wide, z: (row - (rows - 1) / 2) * pitch - 0.3, turn: -0.16, tray: 1.75 + column * wide, tile: (many ? 4.1 : 4.75) + column * wide, w: many ? 6.75 : 8, deep: Math.min(pitch, 5.8) - 0.5 });
+  const all = Array.from({ length: rows * columns }, (_, i) => at(Math.floor(i / columns), i % columns)), lots = new Map<string, Lot>();
+  // Our own fees close the row, next to the line.
+  const fees = owe.find(p => p.kind === 'fees');
+  if (fees) lots.set(id(fees), all.splice((rows - 1) * columns, 1)[0]!);
+  for (const p of owe) if (p !== fees) lots.set(id(p), all.shift()!);
+  hold.forEach((p, i) => lots.set(id(p), { x: -5.4, z: (i - (hold.length - 1) / 2) * apart - 0.3, turn: 0.16, tray: -1.75, tile: -4.75, w: 8, deep: 5.3 }));
+  return { lots, free: all, hold: 9, owe: 0.9 + columns * wide, half, many, columns };
+}
 const order: Pile['kind'][] = ['provider', 'bank', 'merchant', 'fees'];
 const isMango = (p: Pile) => p.kind === 'fees' || p.kind === 'merchant';
+/** Compared with the shop that sold most. Where there is nothing to compare with, a shop is a shop. */
+function sizes(piles: Pile[]) {
+  const known = piles.filter(p => p.turnover !== undefined), most = Math.max(0, ...known.map(p => p.turnover!));
+  return (p: Pile): Size => { if (p.turnover === undefined || known.length < 2) return 1; const share = most ? p.turnover / most : 0; return share >= 0.55 ? 2 : share >= 0.18 ? 1 : 0; };
+}
 
 /** By day and by night. The two sides have their colour everywhere, and nothing else in the console has either of them. */
 type Pair = [day: string, night: string];
 const FIELD: Record<'hold' | 'owe', Pair> = { hold: ['#8fbff7', '#16325c'], owe: ['#ffc64f', '#5a3a0c'] };
 const PLOT: Record<'hold' | 'owe', Pair> = { hold: ['#cfe5ff', '#274a7d'], owe: ['#ffe6ab', '#7c5418'] };
-const WALL: Record<'hold' | 'owe', Pair> = { hold: ['#a9cffb', '#1b3b6b'], owe: ['#ffd374', '#6a4612'] };
-const ROOF: Record<'hold' | 'owe', Pair> = { hold: ['#78aeee', '#122a4e'], owe: ['#f7b532', '#4a2f08'] };
+/** Fields, a little lighter and a little deeper than the ground, so that the land around the market is not empty and says nothing about money. */
+const LIGHT: Record<'hold' | 'owe', Pair> = { hold: ['#9ccaff', '#1b3a6a'], owe: ['#ffd06b', '#664513'] };
+const DEEP: Record<'hold' | 'owe', Pair> = { hold: ['#82b4f3', '#132c51'], owe: ['#fabb3c', '#4f330a'] };
+const WAY: Record<'hold' | 'owe', Pair> = { hold: ['#bcdaff', '#23457a'], owe: ['#ffdf95', '#74501a'] };
 
-interface Place { pile: Pile; group: Group; tray: Vector3; at: Vector3; shown: number; glow: PointLight; label: HTMLElement; plot: Mesh; deep: number; grow: number }
+interface Place { pile: Pile; group: Group; size: Size; look: string; top: number; lot: Lot; tray: Vector3; at: Vector3; shown: number; pool: Mesh; label: HTMLElement; sign: { w: number; h: number }; plot: Mesh; tile: string; grow: number }
 interface Flight { from: Vector3; to: Vector3; start: number; length: number; mango: boolean; lift: number }
 
 const id = (p: Pile) => (p.kind === 'merchant' ? p.key : p.kind); // two shops may have the same name
@@ -46,10 +76,19 @@ export class World {
   private unit = 1;
   private fog = new Fog('#fff', 60, 130);
   /** Everything that is only one of the two sides, and so has that side's colour by day and by night. */
-  private tints: { material: MeshStandardMaterial; day: string; night: string; lit?: number }[] = [];
+  private tints: { material: MeshStandardMaterial; day: string; night: string }[] = [];
   private sun = new DirectionalLight('#fff', 1);
   private sky = new HemisphereLight('#fff', '#fff', 1);
-  private halos: Sprite[] = [];
+  /** The light around lamps, and the light that falls out of a shop onto the ground before it. */
+  private halos: PointsMaterial[] = [];
+  private pools = new MeshBasicMaterial({ map: soft(), color: '#ffb565', blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false });
+  /** Real lamps are few, because every one of them costs on every pixel: they stand where the visitor looks. */
+  private glows: PointLight[] = []; private lit = false;
+  private around?: Group; private plan?: Plan; private planned = '';
+  /** The free part of the page when the whole town was last looked at. */
+  private room = { w: 640, h: 700 };
+  private tones = { light: { hold: this.tint(...LIGHT.hold), owe: this.tint(...LIGHT.owe) }, deep: { hold: this.tint(...DEEP.hold), owe: this.tint(...DEEP.owe) }, way: { hold: this.tint(...WAY.hold), owe: this.tint(...WAY.owe) } };
+  private water = this.tint('#d3eaff', '#33609c');
   private plots = { hold: this.tint(...PLOT.hold), owe: this.tint(...PLOT.owe) };
   private night = 1; private wantNight = 1;
   private tilt = 0; private wantTilt = 0;
@@ -88,12 +127,11 @@ export class World {
       room.dispose(); pmrem.dispose();
     }
     this.scene.fog = this.fog;
-    this.sun.position.set(-14, 26, 14);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05; this.sun.shadow.radius = 3;
-    Object.assign(this.sun.shadow.camera, { left: -21, right: 21, top: 19, bottom: -19, near: 1, far: 70 });
-    this.scene.add(this.land, this.sun, this.sky);
+    this.scene.add(this.land, this.sun, this.sun.target, this.sky);
+    if (!light) for (let i = 0; i < 6; i++) { const l = new PointLight('#ffb565', 0, 7, 1.7); this.glows.push(l); this.land.add(l); }
     this.ground();
     const edge = 0.035, coin = new LatheGeometry([[0, 0], [COIN.r * 0.72, 0], [COIN.r * 0.76, edge * 0.7], [COIN.r - edge, 0], [COIN.r, edge], [COIN.r, COIN.h - edge], [COIN.r - edge, COIN.h], [COIN.r * 0.76, COIN.h - edge * 0.7], [COIN.r * 0.72, COIN.h - edge * 0.4], [0, COIN.h - edge * 0.4]].map(([x, y]) => new Vector2(x, y)), 28);
     const make = (color: string, glow: string) => {
@@ -103,9 +141,9 @@ export class World {
   }
 
   // ---- The ground everything stands on ----
-  private tint(day: string, night: string, lit?: number) {
-    const material = new MeshStandardMaterial({ roughness: 0.92, ...(lit && { emissive: '#ffc978' }) });
-    this.tints.push({ material, day, night, lit });
+  private tint(day: string, night: string) {
+    const material = new MeshStandardMaterial({ roughness: 0.92 });
+    this.tints.push({ material, day, night });
     return material;
   }
   /** The whole world is one opening of the ledger: what we hold on the left, whom it belongs to on the right, and a line between them that does not end. */
@@ -114,48 +152,79 @@ export class World {
     field(-100, this.tint(...FIELD.hold)); field(100, this.tint(...FIELD.owe));
     const line = new Mesh(new BoxGeometry(0.22, 0.07, 400), lamp('#ffffff', 1.5)); line.position.y = 0.03;
     this.land.add(line);
-    this.city();
-    const green = new Kit();
-    for (const [x, z, s] of [[-9.4, -8.6, 1.25], [-9.2, 7.9, 1.15], [-6.2, 9.2, 0.85], [9.6, -9.3, 1.1], [-9.6, 0.1, 1.0], [9.7, 8.9, 0.95], [-4.6, -8.8, 0.9], [2.4, 11.4, 1.1], [-2.6, 12.6, 0.9], [10.4, 3.1, 1.2], [-11.2, 4.4, 0.9], [10.9, -4.4, 0.9], [3.2, -11.2, 1.0], [-2.4, -12.2, 1.2], [-12.0, -4.6, 1.1], [6.4, 12.2, 1.2], [-8.0, 13.2, 1.1]] as const) tree(green, x, z, s);
-    this.land.add(green.build());
-    for (const [x, z] of [[-0.9, 9.6], [-8.7, 3.4], [-0.9, -0.2], [-8.7, -4.9], [0.95, -9.8]] as const) { const p = lampPost(); p.position.set(x, 0, z); this.land.add(p); this.halo(p, 0, 1.95, 0, 3, '#ffd58a'); }
+  }
+  /** Open land around the market: fields, hedges, trees and lanes. Every building in the picture is an account, so nothing here may look like one. */
+  private landscape({ lots, free, hold, owe, half }: Plan) {
+    if (this.around) { this.around.traverse(o => { if (o instanceof Mesh || o instanceof Points) o.geometry.dispose(); }); this.land.remove(this.around); }
+    this.halos.forEach(m => m.dispose()); this.halos = [];
+    const land = (this.around = new Group()), flat = new Kit(), green = new Kit(), halos: Record<'big' | 'small', number[]> = { big: [], small: [] };
+    let seed = 11;
+    const dice = (from: number, to: number) => { seed = (seed * 16807) % 2147483647; return from + (seed / 2147483647) * (to - from); };
+    const taken = [...lots.values(), ...free];
+    const px = -hold - 9, pz = -Math.max(half, 7) - 8;
+    /** Nothing tall may stand on a plot, or between it and the visitor. */
+    const clear = (x: number, z: number, tall: number) => Math.abs(x) > 1.5 && !taken.some(l => Math.abs(x - l.tile) < l.w / 2 + 0.7 && z > l.z - l.deep / 2 - 0.3 && z < l.z + l.deep / 2 + 0.9 + tall * 1.2);
+    const plant = (x: number, z: number, s: number) => { if (clear(x, z, 2 * s)) tree(green, x, z, s); }, shrub = (x: number, z: number, s: number, turn = 0) => { if (clear(x, z, 0)) bush(green, x, z, s, turn); };
+    for (const side of ['hold', 'owe'] as const) {
+      const sign = side === 'hold' ? -1 : 1, edge = side === 'hold' ? hold : owe, near = Math.max(half, 7);
+      const light = this.tones.light[side], deep = this.tones.deep[side], way = this.tones.way[side];
+      // A lane goes along the outer side of the plots, and wanders off where the market ends.
+      const lane = [-70, -52, -38, -near - 9, -near - 2, 0, near + 2, near + 10, near + 24, 60].map((z, i) => new Vector3(sign * (edge + 1.5 + [7, 1, 6, 2.6, 0.2, 0, 0.2, 2.2, 5, 2][i]!), 0.034, z));
+      flat.add(strip(new CatmullRomCurve3(lane).getPoints(70), 1.15), way);
+      // The fields. The columns follow the plots, so that they never lie under one.
+      const across = [1.2, (edge + 1.2) / 2 + 0.4, edge + 0.5, edge + 3.4, edge + 12, edge + 21.5, edge + 31, edge + 41];
+      for (let c = 0; c < across.length - 1; c++) for (let r = -8; r < 6; r++) {
+        if (c === 2) continue; // the lane
+        const high = 7.4 + (c % 3) * 0.7, z0 = r * high + (c % 2) * 2.3, z1 = z0 + high, x0 = across[c]!, x1 = across[c + 1]!;
+        if (c < 2 && z1 > -near - 1.2 && z0 < near + 1.6) continue;
+        const w = x1 - x0 - 0.7, d = z1 - z0 - 0.7, x = sign * (x0 + x1) / 2, z = (z0 + z1) / 2, kind = dice(0, 1);
+        if (w < 1.5 || (side === 'hold' && Math.abs(x - px) < w / 2 + 6 && Math.abs(z - pz) < d / 2 + 3.4)) continue;
+        flat.add(patch(w, d), kind < 0.5 ? light : deep, x, 0.012, z);
+        if (kind > 0.24 && kind < 0.68) for (let i = 0, n = Math.floor((w - 0.8) / 0.95); i < n; i++) flat.add(new BoxGeometry(0.34, 0.12, d - 0.9), kind < 0.5 ? deep : light, x + (i - (n - 1) / 2) * 0.95, 0.03, z);
+        // A hedge along some of them, and a tree where fields meet.
+        if (dice(0, 1) < 0.42) for (let i = 0, n = Math.floor(w / 1.02); i < n; i++) if (dice(0, 1) < 0.9) shrub(x + (i - (n - 1) / 2) * 1.02, z0 + 0.02, dice(0.85, 1.15), dice(-0.2, 0.2));
+        if (dice(0, 1) < 0.62) plant(sign * x1 + dice(-0.4, 0.4), z0 + dice(-0.3, 0.3), dice(0.85, 1.35));
+        if (dice(0, 1) < 0.2) for (let i = 0; i < 4; i++) plant(x + dice(-w / 2.4, w / 2.4), z + dice(-d / 2.6, d / 2.6), dice(0.8, 1.4));
+      }
+      for (let z = -near - 1; z < near + 4; z += dice(3.4, 5.4)) { plant(sign * (edge + 2.9), z, dice(0.8, 1.15)); if (dice(0, 1) < 0.5) shrub(sign * (edge + 2.8), z + 1.9, dice(0.8, 1.1), 1.4); }
+      // Where no shop stands there is grass.
+      for (let i = 0; i < 7; i++) { const x = sign * dice(2.4, edge - 0.6), z = dice(-near, near + 3); plant(x, z, dice(0.75, 1.1)); shrub(x + 0.95, z + 0.5, dice(0.7, 0.95), dice(-0.4, 0.4)); if (i % 2) shrub(x - 0.8, z + 0.9, 0.65, dice(0, 2)); }
+      if (side === 'hold') for (let z = -near; z <= near + 1; z += (near * 2) / 3) { lampPost(green, sign * (edge + 0.55), z); halos.big.push(sign * (edge + 0.55), 1.95, z); }
+    }
+    // Water, far enough away not to be mistaken for anything we hold.
+    const pond = new Shape(); pond.moveTo(-4.6, 0.4); pond.bezierCurveTo(-4.8, -2.8, -1, -3.4, 1.4, -2.6); pond.bezierCurveTo(4.6, -2.2, 5.6, 0.6, 3.4, 2.1); pond.bezierCurveTo(1, 3.6, -4.2, 3.4, -4.6, 0.4);
+    flat.add(new ShapeGeometry(pond, 14).rotateX(-Math.PI / 2), this.tones.deep.hold, px, 0.045, pz, [0, 0, 0], [1.14, 1, 1.16]).add(new ShapeGeometry(pond, 14).rotateX(-Math.PI / 2), this.water, px, 0.05, pz);
+    for (const [x, z, s] of [[-5.4, -1.6, 1.1], [-4.9, 2.6, 0.9], [4.9, -2.6, 1.2], [1.2, 4.0, 0.8]] as const) plant(px + x, pz + z, s);
+    // A lot nobody has taken yet: four pegs and a rope.
+    for (const l of free) {
+      const a = l.w / 2 - 0.7, b = l.deep / 2 - 0.4, peg = paint('#a8714b'), rope = paint('#fff6e0');
+      flat.add(patch(l.w, l.deep), this.tones.way.owe, l.tile, 0.02, l.z + 0.35);
+      for (const x of [-a, a]) for (const z of [-b, b]) green.rod(peg, 0.06, 0.62, l.tile + x, 0, l.z + 0.35 + z);
+      for (const s of [-1, 1]) green.box(rope, a * 2, 0.035, 0.035, l.tile, 0.46, l.z + 0.35 + s * b, undefined, 0.01).box(rope, 0.035, 0.035, b * 2, l.tile + s * a, 0.46, l.z + 0.35, undefined, 0.01);
+      bush(green, l.tile + 0.9, l.z + 0.2, 0.9); bush(green, l.tile - 1.3, l.z + 0.7, 0.6, 1);
+    }
     // Strings of lights over the market side.
-    const posts: [number, number, number][] = [[1.0, 4.4, -9.4], [8.9, 5.0, -9.2], [9.1, 4.8, 0], [8.9, 4.6, 9.0]];
+    const end = Math.max(half, 7) + 0.9, posts: [number, number, number][] = [[1.0, 4.4, -end], [owe + 0.7, 5.0, -end], [owe + 0.7, 4.8, 0], ...(lots.size > 1 ? [[owe + 0.7, 4.6, end] as [number, number, number]] : [])], cord = paint('#9a8150');
     for (let n = 1; n < posts.length; n++) {
       const a = new Vector3(...posts[n - 1]!), b = new Vector3(...posts[n]!), curve = new CatmullRomCurve3([a, a.clone().lerp(b, 0.5).setY(3.5), b]);
-      for (let i = 1; i < 15; i++) { const p = curve.getPoint(i / 15), bulb = new Mesh(bulbs, lamp('#ffe3ad', 3)); bulb.position.copy(p); this.land.add(bulb); if (i % 2) this.halo(this.land, p.x, p.y, p.z, 0.9, '#ffd58a'); }
-      this.land.add(new Mesh(ribbon(curve.getPoints(24), 0.03), new MeshBasicMaterial({ color: '#6b5a3a', side: DoubleSide })));
+      for (let i = 1; i < 15; i++) { const p = curve.getPoint(i / 15); green.add(bulbs, lamp('#ffe3ad', 3), p.x, p.y, p.z); if (i % 2) halos.small.push(p.x, p.y, p.z); }
+      const way = curve.getPoints(16);
+      for (let i = 0; i < 16; i++) { const p = way[i]!, q = way[i + 1]!, along = new Vector3().subVectors(q, p); green.add(new BoxGeometry(0.022, 0.022, along.length()), cord, (p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2, [-Math.asin(along.y / along.length()), Math.atan2(along.x, along.z), 0]); }
     }
-    for (const [x, h, z] of posts) { const pole = new Mesh(poleShape(h), paint('#2a2f3a', 0.5)); pole.position.set(x, 0, z); pole.castShadow = true; this.land.add(pole); }
-  }
-  /** The rest of the city has the colour of the side it stands on, so that the places with an account are the only ones that stand out. */
-  private city() {
-    let seed = 7;
-    const dice = (from: number, to: number) => { seed = (seed * 16807) % 2147483647; return from + (seed / 2147483647) * (to - from); };
-    for (const side of ['hold', 'owe'] as const) {
-      const k = new Kit(), wall = this.tint(...WALL[side]), roof = this.tint(...ROOF[side]), pane = this.tint(ROOF[side][0], '#ffd9a0', 1.1), sign = side === 'hold' ? -1 : 1;
-      for (let row = -13; row <= 7; row++) for (let col = 0; col < 11; col++) {
-        const x = sign * (3.4 + col * 4.7), z = row * 4.7;
-        // The market keeps its square, and a few gaps keep the city from looking like a grid.
-        const inside = Math.abs(x) < 13.5 && z > -14 && z < 15.5, gap = dice(0, 1) < 0.2;
-        const w = dice(2.3, 3.5), d = dice(2.3, 3.5), h = z > 15 ? dice(0.7, 1.6) : dice(1.1, 3.4) + Math.max(0, -z - 16) * 0.09, dx = dice(-0.35, 0.35), kind = dice(0, 1);
-        if (inside || gap) continue;
-        k.add(new BoxGeometry(w, h, d), wall, x + dx, h / 2, z);
-        if (kind < 0.55) k.add(new CylinderGeometry(w * 0.62, w * 0.62, d * 1.04, 3), roof, x + dx, h + w * 0.13, z, [Math.PI / 2, Math.PI, 0], [1, 1, 0.42]);
-        else k.add(new BoxGeometry(w + 0.2, 0.16, d + 0.2), roof, x + dx, h + 0.08, z);
-        for (let i = 0; i < 2; i++) if (h > 1) k.add(new PlaneGeometry(0.42, 0.52), pane, x + dx + (i - 0.5) * w * 0.45, h * 0.55, z + d / 2 + 0.01);
-      }
-      const all = k.build();
-      all.traverse(o => { if (o instanceof Mesh) o.receiveShadow = false; });
-      this.land.add(all);
+    for (const [x, h, z] of posts) green.add(poleShape(h), paint('#2a2f3a', 0.5), x, 0, z);
+    land.add(flat.build(false), green.build());
+    for (const [size, at] of [[14, halos.big], [4.2, halos.small]] as const) {
+      const m = new PointsMaterial({ map: soft(), color: '#ffd58a', size, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false });
+      this.halos.push(m); land.add(new Points(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(at, 3)), m));
     }
+    this.land.add(land);
+    // The sun's shadow covers the market and not the fields.
+    const x = (owe - hold) / 2, r = Math.hypot((owe + hold) / 2, Math.max(half, 5)) + 3;
+    this.sun.target.position.set(x, 0, 0); this.sun.position.set(x - 14, 26, 14);
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r * 0.92, bottom: -r * 0.92, near: 1, far: 72 }); this.sun.shadow.camera.updateProjectionMatrix();
   }
   /** The piece of ground an account stands on. */
   private plot(mango: boolean) { const m = new Mesh(new BufferGeometry(), mango ? this.plots.owe : this.plots.hold); m.receiveShadow = m.castShadow = true; this.land.add(m); return m; }
-  private halo(parent: Object3D, x: number, y: number, z: number, size: number, color: string) {
-    const s = new Sprite(new SpriteMaterial({ map: soft(), color, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.4, fog: false }));
-    s.position.set(x, y, z); s.scale.setScalar(size); parent.add(s); this.halos.push(s);
-  }
 
   // ---- What the console says ----
   update(stage: Stage) {
@@ -164,7 +233,7 @@ export class World {
     this.wantNight = stage.night ? 1 : 0;
     this.wantTilt = stage.books === 'left' ? 0.12 : stage.books === 'right' ? -0.12 : 0;
     this.wantDim = stage.books === 'unknown' ? 0.35 : 1;
-    if (first) { this.night = this.wantNight; }
+    if (first) { this.night = this.wantNight; this.look(); }
     this.build(stage.piles, same);
     this.aim();
     if (stage.point !== pointed) this.hover([...this.places].find(([, p]) => p.pile.key === stage.point)?.[0] ?? '');
@@ -176,32 +245,40 @@ export class World {
     const keep = new Set(piles.map(id));
     if (piles.length === 0) return;
     let changed = false;
-    for (const [key, p] of this.places) if (!keep.has(key)) { this.land.remove(p.group, p.plot); p.plot.geometry.dispose(); p.group.traverse(o => o instanceof Mesh && o.geometry.dispose()); p.label.remove(); this.places.delete(key); changed = true; }
+    for (const [key, p] of this.places) if (!keep.has(key)) { this.land.remove(p.group, p.plot, p.pool); p.plot.geometry.dispose(); empty(p.group); p.label.remove(); this.places.delete(key); changed = true; }
     const before = new Map([...this.places].map(([k, p]) => [k, p.pile.minor]));
-    const rows = { true: piles.filter(isMango), false: piles.filter(p => !isMango(p)) };
+    const next = plan(piles, columnsFor(piles.filter(isMango).length, this.room, this.plan?.columns ?? 0)), key = JSON.stringify([[...next.lots.values()], next.free]);
+    if (key !== this.planned) { this.planned = key; this.plan = next; this.landscape(next); changed = true; }
+    const size = sizes(piles), worn = new Map<string | undefined, number[]>();
     for (const p of piles) {
-      const mango = isMango(p), row = rows[`${mango}`], spot = lot(row.indexOf(p), row.length, mango), key = id(p);
+      const mango = isMango(p), key = id(p), lot = next.lots.get(key)!, big = size(p);
       let place = this.places.get(key);
       if (!place) {
-        const group = building(p), glow = new PointLight(p.kind === 'provider' ? '#8fd8ff' : '#ffb565', 0, 7, 1.7), label = document.createElement('div');
-        glow.position.set(0, 2.0, 2.2); if (!this.light) group.add(glow);
-        group.userData.key = key;
+        const label = document.createElement('div'), pool = new Mesh(poolShape, this.pools);
         label.className = 'place'; label.append(document.createElement('strong'), document.createElement('span'));
         label.onclick = () => { const to = this.places.get(key)?.pile.to; if (to) this.open(to); };
         label.onpointerenter = () => this.hover(key); label.onpointerleave = () => this.hover('');
         this.host.append(label);
-        this.land.add(group);
-        place = { pile: p, group, tray: new Vector3(), at: new Vector3(), shown: 0, glow, label, plot: this.plot(mango), deep: 0, grow: 1 };
+        this.land.add(pool);
+        place = { pile: p, group: new Group(), size: big, look: '', top: 0, lot, tray: new Vector3(), at: new Vector3(), shown: 0, pool, label, sign: { w: 0, h: 0 }, plot: this.plot(mango), tile: '', grow: 1 };
         this.places.set(key, place);
+      }
+      // A building is put up again only when it stands for something else than before.
+      const taken = worn.get(p.category) ?? [], dressed = p.kind === 'merchant' ? dress(p, taken) : 0, look = `${p.category} ${dressed}`;
+      if (p.kind === 'merchant') worn.set(p.category, [...taken, dressed]);
+      if (place.size !== big || place.look !== look) {
+        this.land.remove(place.group); empty(place.group);
+        place.group = building(p, big, dressed); place.size = big; place.look = look; place.top = new Box3().setFromObject(place.group).max.y; place.group.scale.setScalar(place.grow);
+        place.group.userData.key = key; this.land.add(place.group);
         changed = true;
       }
-      place.pile = p;
-      const deep = Math.min(apart(row.length, mango), 5.8) - 0.55;
-      if (deep !== place.deep) { place.deep = deep; place.plot.geometry.dispose(); place.plot.geometry = tile(8.0, deep); }
-      place.plot.position.set(mango ? 4.75 : -4.75, 0, spot[1] + 0.35);
-      place.group.position.set(spot[0], 0.16, spot[1]); place.group.rotation.y = spot[2];
-      place.at.set(spot[0], 0, spot[1]);
-      place.tray.set(mango ? 1.75 : -1.75, 0.17, spot[1] + 0.75);
+      place.pile = p; place.lot = lot;
+      if (`${lot.w} ${lot.deep}` !== place.tile) { place.tile = `${lot.w} ${lot.deep}`; place.plot.geometry.dispose(); place.plot.geometry = tile(lot.w, lot.deep); }
+      place.plot.position.set(lot.tile, 0, lot.z + 0.35);
+      place.group.position.set(lot.x, 0.16, lot.z); place.group.rotation.y = lot.turn;
+      place.pool.position.set(lot.x, 0.175, lot.z + 1.3);
+      place.at.set(lot.x, 0, lot.z);
+      place.tray.set(lot.tray, 0.17, lot.z + 0.75);
       const [name, amount] = place.label.children as unknown as [HTMLElement, HTMLElement];
       name.textContent = p.name;
       amount.textContent = p.minor ? (p.minor / 100).toLocaleString('en-US', { minimumFractionDigits: 2 }).replace('-', '\u2212') : '';
@@ -224,7 +301,7 @@ export class World {
     for (const mango of [false, true]) {
       const change = piles.filter(p => isMango(p) === mango).map(p => ({ place: this.places.get(id(p))!, by: p.minor - (before.get(id(p)) ?? 0) }));
       const gone = change.filter(c => c.by < 0).map(c => ({ place: c.place, left: -c.by })), come = change.filter(c => c.by > 0).map(c => ({ place: c.place, left: c.by }));
-      const send = (from: Vector3, to: Vector3, minor: number) => { for (let i = 0, n = clamp(Math.round(minor / this.unit), 1, 14); i < n; i++) this.flights.push({ from, to, start: now + i * 85, length: 950, mango, lift: 1.4 + from.distanceTo(to) * 0.24 }); };
+      const send = (from: Vector3, to: Vector3, minor: number) => { for (let i = 0, n = clamp(Math.round(minor / this.unit), 1, 14); i < n; i++) this.flights.push({ from, to, start: now + i * 85, length: 950, mango, lift: 1.4 + from.distanceTo(to) * (this.plan?.many ? 0.4 : 0.24) }); };
       const middle = (p: Place) => new Vector3(0, 0.2, p.tray.z);
       for (const c of come) for (const g of gone) { const n = Math.min(c.left, g.left); if (n > 0) { send(g.place.tray, c.place.tray, n); c.left -= n; g.left -= n; } }
       for (const c of come) if (c.left > 0) send(middle(c.place), c.place.tray, c.left);
@@ -234,6 +311,7 @@ export class World {
   }
 
   // ---- Where to look from ----
+  private look() { const spot = document.querySelector('[data-view]')?.getBoundingClientRect(); if (spot?.width) this.room = { w: spot.width, h: spot.height }; }
   aim = () => {
     const box = this.canvas.getBoundingClientRect();
     const view = document.querySelector('[data-view]'), spot = view?.getBoundingClientRect();
@@ -242,23 +320,38 @@ export class World {
     this.host.classList.toggle('bare', this.bare);
     if (this.bare) return;
     const region = { x: spot!.x, y: spot!.y, w: spot!.width, h: spot!.height };
+    const focus = this.stage?.focus ?? [], owe = this.stage?.piles.filter(isMango).length ?? 0;
+    if (!focus.length && this.plan) { this.look(); if (columnsFor(owe, this.room, this.plan.columns) !== this.plan.columns) this.build(this.stage.piles, false); }
     const all = [...this.places.values()];
-    const chosen = all.filter(p => this.stage?.focus.some(f => f === p.pile.key || f === `name-${p.pile.name.replaceAll(' ', '-')}`));
+    let chosen = all.filter(p => focus.some(f => f === p.pile.key || f === `name-${p.pile.name.replaceAll(' ', '-')}`));
+    // A shop without a place of its own is one of those in the hall.
+    if (!chosen.length && focus.some(f => f.startsWith('m-'))) chosen = all.filter(p => p.pile.key === 'others');
     const close = chosen.length > 0;
-    const el = close ? 0.6 : 0.8;
-    let x = 0, z = 0, y = 0.6, wide = 19, tall = 20.5 * Math.sin(el) + 4 * Math.cos(el);
-    if (close) {
-      const xs = chosen.map(p => p.at.x * 0.72), zs = chosen.map(p => p.at.z + 0.4), span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-      x = (Math.min(...xs) + Math.max(...xs)) / 2; z = (Math.min(...zs) + Math.max(...zs)) / 2; y = 1.6;
-      wide = 10.5 + span; tall = 10.5 + span * 0.4;
-    }
-    const perUnit = Math.min(region.w / wide, region.h / tall);
-    this.want = { x, y, z, az: close ? (x < 0 ? -0.5 : 0.46) : 0.32, el, d: box.height / (2 * perUnit * Math.tan(FOV * Math.PI / 360)), cx: box.width / 2 - (region.x + region.w / 2), cy: box.height / 2 - (region.y + region.h / 2) };
-    this.host.dataset.close = String(close);
     // Too narrow for names: the amounts stay, and spread away from the line.
     this.tight = !close && region.w < 480;
+    const seen = close ? chosen : all, many = !close && !!this.plan?.many;
+    this.host.dataset.close = String(close);
     this.host.classList.toggle('tight', this.tight);
-    for (const p of all) p.label.classList.toggle('away', close && !chosen.includes(p));
+    this.host.classList.toggle('many', many);
+    for (const p of all) { p.label.classList.toggle('away', close && !chosen.includes(p)); p.sign = { w: p.label.offsetWidth, h: p.label.offsetHeight }; }
+    // Everything that must be in the picture: the corners of the plots, the tops of the buildings, and the signs with their own size.
+    const points: Corner[] = seen.flatMap(p => {
+      const { lot } = p, coins = Math.min(HIGH, Math.ceil(Math.abs(p.pile.minor) / this.unit)) * COIN.h, sign = lot.tray < 0 ? -1 : 1, a = lot.w / 2, b = lot.deep / 2;
+      return [
+        ...[-a, a].flatMap(x => [-b, b].map((z): Corner => [lot.tile + x, 0, lot.z + 0.35 + z, 0, 0, 0])),
+        [lot.x - 1.4, p.top, lot.z - 0.3, 0, 0, 4], [lot.x + 1.4, p.top, lot.z - 0.3, 0, 0, 4],
+        [...(p.pile.minor ? [lot.tray + sign * 0.5, coins + 0.6, lot.z + 0.75] : [lot.x, p.top + 0.3, lot.z]) as [number, number, number], p.sign.w * this.hang(sign) + 3, p.sign.w * (1 - this.hang(sign)) + 3, p.sign.h + 10],
+      ];
+    });
+    if (!close) for (const l of this.plan?.free ?? []) for (const x of [-1, 1]) for (const z of [-1, 1]) points.push([l.tile + x * l.w / 2, 0, l.z + 0.35 + z * l.deep / 2, 0, 0, 0]);
+    // High enough to look over the roof of whoever stands in front.
+    const over = Math.max(0, ...seen.flatMap(p => all.filter(q => Math.abs(q.at.x - p.at.x) < 3 && q.at.z > p.at.z + 1 && q.at.z < p.at.z + 8).map(q => Math.atan(q.top / (q.at.z - p.at.z - 1)))));
+    const el = clamp(over, close ? 0.6 : many ? 0.92 : 0.76, 1.02), az = close ? (seen.reduce((n, p) => n + p.at.x, 0) < 0 ? -0.5 : 0.46) : many ? 0.17 : 0.32;
+    this.want = { ...frame(points, az, el, region, box.height, close ? 10 : 0), az, el, cx: box.width / 2 - (region.x + region.w / 2), cy: box.height / 2 - (region.y + region.h / 2) };
+    // Few enough places to look at, and each has a lamp of its own. Otherwise the windows and the light on the ground are enough.
+    const lit = seen.length <= this.glows.length ? seen : [];
+    this.lit = lit.length > 0;
+    this.glows.forEach((l, i) => { const p = lit[i]; l.userData.place = p; if (p) { l.color.set(p.pile.kind === 'provider' ? '#8fd8ff' : '#ffb565'); l.position.set(p.at.x + Math.sin(p.lot.turn) * 2.2, 2.1, p.at.z + 2.2); } });
     this.wake(1600);
   };
 
@@ -352,12 +445,14 @@ export class World {
     const n = this.night;
     this.scene.environmentIntensity = lerp(0.62, 0.16, n) * this.dim;
     this.sun.color.copy(mix('#fff4e2', '#a9c4ff', n)); this.sun.intensity = lerp(2.5, 0.5, n) * this.dim;
-    this.sky.color.copy(mix('#ffffff', '#7d95d6', n)); this.sky.groundColor.copy(mix('#e6dccb', '#20222e', n)); this.sky.intensity = lerp(1.15, 0.6, n) * this.dim * (this.light ? 1.9 : 1); // stands in for the reflections it does without
+    this.sky.color.copy(mix('#ffffff', '#7d95d6', n)); this.sky.groundColor.copy(mix('#e6dccb', '#20222e', n)); this.sky.intensity = lerp(1.15, this.lit ? 0.6 : 0.95, n) * this.dim * (this.light ? 1.9 : 1); // stands in for the reflections it does without
     this.fog.color.copy(mix('#f3f6fb', '#0b0d13', n)); this.fog.near = v.d + 14; this.fog.far = v.d + 95;
-    for (const t of this.tints) { t.material.color.copy(mix(t.day, t.night, n)); if (t.lit) t.material.emissiveIntensity = t.lit * n * this.dim; }
+    for (const t of this.tints) t.material.color.copy(mix(t.day, t.night, n));
     lightUp(n * this.dim);
     this.renderer.toneMappingExposure = lerp(1.0, 1.2, n);
-    for (const s of this.halos) (s.material as SpriteMaterial).opacity = 0.5 * n * this.dim;
+    for (const m of this.halos) m.opacity = 0.5 * n * this.dim;
+    this.pools.opacity = (this.lit ? 0.14 : 0.42) * n * this.dim;
+    for (const l of this.glows) { const p = l.userData.place as Place | undefined; l.intensity = p ? (id(p.pile) === this.hovered ? 42 : 22) * n * this.dim : 0; }
     this.scene.updateMatrixWorld();
 
     let busy = this.flights.length > 0;
@@ -368,7 +463,6 @@ export class World {
       if (p.shown !== p.pile.minor) busy = true;
       const grow = id(p.pile) === this.hovered ? 1.07 : 1;
       if (Math.abs(p.grow - grow) > 0.002) { p.grow = this.calm ? grow : damp(p.grow, grow, 12, dt); p.group.scale.setScalar(p.grow); busy = true; }
-      p.glow.intensity = (id(p.pile) === this.hovered ? 62 : 34) * n * this.dim;
     }
     this.lay(now);
     this.renderer.render(this.scene, this.camera);
@@ -406,20 +500,30 @@ export class World {
     if (this.host.dataset.coins !== drawn) this.host.dataset.coins = drawn;
   }
 
+  /** Which part of a sign hangs left of the point it belongs to. On a phone the signs spread away from the line. */
+  private hang(side: number) { return this.tight ? (side < 0 ? 0.8 : this.plan?.many ? 0.45 : 0.2) : 0.5; }
   private name(w: number, h: number) {
-    const p = new Vector3();
+    const p = new Vector3(), signs: { label: HTMLElement; x: number; y: number; w: number; h: number }[] = [];
     for (const place of this.places.values()) {
       // The sign says how much, so it stands over the coins and leaves the building free.
-      const high = Math.min(HIGH, Math.ceil(Math.abs(place.shown) / this.unit)) * COIN.h, sign = place.tray.x < 0 ? -1 : 1;
-      p.set(high ? place.tray.x + sign * 0.5 : place.at.x, high ? place.tray.y + high + 0.45 : heights[place.pile.kind] + 0.2, high ? place.tray.z : place.at.z).applyMatrix4(this.land.matrixWorld).project(this.camera);
-      place.label.style.transform = `translate(${this.tight ? (sign < 0 ? '-80%' : '-20%') : '-50%'}, -100%) translate(${((p.x + 1) / 2 * w).toFixed(1)}px, ${((1 - p.y) / 2 * h - 6).toFixed(1)}px)`;
+      const high = Math.min(HIGH, Math.ceil(Math.abs(place.shown) / this.unit)) * COIN.h, side = place.tray.x < 0 ? -1 : 1;
+      p.set(high ? place.tray.x + side * 0.5 : place.at.x, high ? place.tray.y + high + 0.45 : place.top + 0.3, high ? place.tray.z : place.at.z).applyMatrix4(this.land.matrixWorld).project(this.camera);
+      signs.push({ label: place.label, x: (p.x + 1) / 2 * w - place.sign.w * this.hang(side), y: (1 - p.y) / 2 * h - 6 - place.sign.h, ...place.sign });
     }
+    // Signs that meet make room for each other, along the shorter way.
+    const seen = signs.filter(s => s.w && !s.label.classList.contains('away'));
+    for (let round = 0; round < 4; round++) for (const [i, a] of seen.entries()) for (const b of seen.slice(i + 1)) {
+      const dx = (a.w + b.w) / 2 + 4 - Math.abs(a.x + a.w / 2 - b.x - b.w / 2), dy = (a.h + b.h) / 2 + 4 - Math.abs(a.y + a.h / 2 - b.y - b.h / 2);
+      if (dx <= 0 || dy <= 0) continue;
+      if (dx < dy) { const s = a.x + a.w / 2 < b.x + b.w / 2 ? -dx / 2 : dx / 2; a.x += s; b.x -= s; } else { const s = a.y + a.h / 2 < b.y + b.h / 2 ? -dy / 2 : dy / 2; a.y += s; b.y -= s; }
+    }
+    for (const s of signs) s.label.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)`;
   }
 
   dispose() {
     cancelAnimationFrame(this.frame); clearTimeout(this.pause); this.frame = -1;
     this.stop.forEach(f => f()); this.watcher.disconnect();
-    this.scene.traverse(o => { if (o instanceof Mesh) o.geometry.dispose(); });
+    this.scene.traverse(o => { if (o instanceof Mesh || o instanceof Points) o.geometry.dispose(); });
     this.places.forEach(p => p.label.remove());
     this.scene.environment?.dispose();
     this.renderer.dispose();
@@ -439,8 +543,40 @@ const bulbs = new LatheGeometry([[0, -0.07], [0.05, -0.05], [0.07, 0], [0.05, 0.
 const poleShape = (h: number) => new LatheGeometry([[0.09, 0], [0.05, 0.2], [0.04, h], [0, h]].map(([x, y]) => new Vector2(x, y)), 10);
 let spot: ReturnType<typeof drawn> | undefined;
 const soft = () => (spot ??= drawn(64, 64, g => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,.9)'); r.addColorStop(0.25, 'rgba(255,255,255,.35)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }));
-function ribbon(points: Vector3[], width: number) {
-  const at: number[] = [];
-  for (let i = 0; i < points.length - 1; i++) { const p = points[i]!, n = points[i + 1]!; at.push(p.x, p.y, p.z, n.x, n.y, n.z, n.x, n.y + width, n.z, p.x, p.y, p.z, n.x, n.y + width, n.z, p.x, p.y + width, p.z); }
-  return new BufferGeometry().setAttribute('position', new Float32BufferAttribute(at, 3));
+const poolShape = new PlaneGeometry(6.4, 4.4).rotateX(-Math.PI / 2);
+const empty = (g: Group) => g.traverse(o => { if (o instanceof Mesh) o.geometry.dispose(); });
+/** A piece of land with round corners. */
+function patch(w: number, d: number, r = 0.8) {
+  const s = new Shape(), a = w / 2, b = d / 2;
+  s.moveTo(-a + r, -b).lineTo(a - r, -b).quadraticCurveTo(a, -b, a, -b + r).lineTo(a, b - r).quadraticCurveTo(a, b, a - r, b).lineTo(-a + r, b).quadraticCurveTo(-a, b, -a, b - r).lineTo(-a, -b + r).quadraticCurveTo(-a, -b, -a + r, -b);
+  return new ShapeGeometry(s, 5).rotateX(-Math.PI / 2);
+}
+/** A lane that lies on the ground along these points. */
+function strip(points: Vector3[], width: number) {
+  const g = new PlaneGeometry(1, 1, 1, points.length - 1), at = g.getAttribute('position'), up = g.getAttribute('normal');
+  points.forEach((p, i) => {
+    const along = new Vector3().subVectors(points[Math.min(i + 1, points.length - 1)]!, points[Math.max(i - 1, 0)]!).setY(0).normalize();
+    for (const s of [0, 1]) { const n = i * 2 + s, o = (s - 0.5) * width; at.setXYZ(n, p.x - along.z * o, p.y, p.z + along.x * o); up.setXYZ(n, 0, 1, 0); }
+  });
+  return g;
+}
+
+type Corner = [x: number, y: number, z: number, before: number, after: number, above: number];
+/** Where the camera has to look, and from how far away, so that all these points and the room their signs need (in pixels) lie inside the free part of the page. */
+function frame(points: Corner[], az: number, el: number, region: { w: number; h: number }, height: number, least: number) {
+  const right = new Vector3(Math.cos(az), 0, -Math.sin(az)), back = new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)), up = new Vector3().crossVectors(back, right), p = new Vector3();
+  const lens = height / (2 * Math.tan(FOV * Math.PI / 360)), y = 0.6;
+  let x = 0, z = 0, d = 60;
+  for (let i = 0; i < 12; i++) {
+    let l = Infinity, r = -Infinity, t = -Infinity, b = Infinity;
+    for (const [px, py, pz, before, after, above] of points) {
+      p.set(px - x, py - y, pz - z);
+      const k = lens / Math.max(1, d - p.dot(back)), h = p.dot(right) * k, v = p.dot(up) * k;
+      l = Math.min(l, h - before); r = Math.max(r, h + after); b = Math.min(b, v); t = Math.max(t, v + above);
+    }
+    const dx = (l + r) / 2 * d / lens, dy = (t + b) / 2 * d / lens / Math.sin(el);
+    x += Math.cos(az) * dx - Math.sin(az) * dy; z += -Math.sin(az) * dx - Math.cos(az) * dy;
+    d = clamp(d * clamp(Math.max((r - l) / region.w, (t - b) / region.h), 0.5, 2), 12, 400);
+  }
+  return { x, y, z, d: Math.max(d, least * lens / region.w) };
 }

@@ -46,9 +46,13 @@ A captured payment is a promise by the provider. It becomes payable when a provi
 
 **The new money rules were wrong too, at first.** Refunds after a payout came with tests of their own, and all of them passed. Then the finished code went to two separate reviews, one for the money and one for security. The first found that an ordinary refund could take away what a late one was counting on, that a payout could do the same while the provider had not answered yet, and that a debt could be written off and taken back at the same moment. Each became a test that failed before it was fixed. The second found that one merchant with a hanging server could stop everybody's notifications, and that an open page kept a session alive that nobody was using. The lesson is the one from the corrections, again: tests written with a feature check what its author thought of.
 
+**Correct is not the same as useful.** After all of this it was still a simulator, and nobody without a programmer could have done anything with it: every shop was a name, every payment a number, and nothing worked without the simulated provider. What small shops here take is cash and PromptPay, and neither needs a provider. So the last round built the part that can be real today: a till with pictures, receipts, a cash drawer, Thai, and an installation that starts with a double-click. The rule that kept it honest was to leave that money [out of the ledger](../adr/0011-shops-of-ordinary-people.md), because it was never ours.
+
+**The till sold the same basket to two people.** All tests of the new till had passed when it went to a separate review. That found sixteen things, and the worst were in the part that looked easiest. Two tabs of one browser shared a basket without knowing it. A discount stayed for the next customer. A backup that broke off in the middle was kept as a good one, and a restore could report success without having restored anything. A till is left open and signed in all day, and whoever walked up to it could have changed the number that transfers go to. Each has a test now, or a step in the drill that breaks the thing on purpose.
+
 ## What it does not show
 
-No real provider, card, bank or customer. Provider fees, disputes, several currencies and tax are left out. The load generator, the database and everything else shared one laptop, so the numbers say how the parts compare, not what a production system would do.
+No real provider, card or bank, and no shop that uses the till every day yet. Provider fees, disputes, several currencies and tax are left out. The load generator, the database and everything else shared one laptop, so the numbers say how the parts compare, not what a production system would do.
 
 ## In one sentence
 

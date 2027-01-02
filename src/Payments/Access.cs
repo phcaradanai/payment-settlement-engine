@@ -10,6 +10,8 @@ namespace Pse.Payments;
 
 public static class Roles
 {
+    /// <summary>A cashier belongs to a shop like a merchant does, and may sell and nothing else.</summary>
+    public const string Cashier = "cashier";
     public const string Merchant = "merchant", Operator = "operator", Approver = "approver", Auditor = "auditor";
 }
 
@@ -116,20 +118,22 @@ public sealed class AccessService(Db db, NotificationOptions notifications, Acce
         return new IssuedKey(id, token);
     }
 
-    public Task<Guid> CreateMerchantAsync(Actor by, string name, int feeBps, string? webhookUrl, Guid? id = null, long receivableLimitMinor = 0)
+    public Task<Guid> CreateMerchantAsync(Actor by, string name, int feeBps, string? webhookUrl, Guid? id = null, long receivableLimitMinor = 0, string category = "other")
+    {
+        RequireAllowed(webhookUrl);
+        return db.InTransactionAsync(c => InsertMerchantAsync(c, by, id ?? Guid.CreateVersion7(), name, category, feeBps, webhookUrl, receivableLimitMinor));
+    }
+
+    internal static async Task<Guid> InsertMerchantAsync(NpgsqlConnection c, Actor by, Guid merchantId, string name, string category, int feeBps, string? webhookUrl, long receivableLimitMinor)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 120) throw DomainException.Invalid("invalid_name", "name must be 1 to 120 characters.");
         if (feeBps is < 0 or > 5000) throw DomainException.Invalid("invalid_fee", "fee_bps must be from 0 to 5000.");
+        if (!ShopCategory.All.Contains(category)) throw DomainException.Invalid("invalid_category", $"category must be one of: {string.Join(", ", ShopCategory.All)}.");
         RequireLimit(receivableLimitMinor);
-        RequireAllowed(webhookUrl);
-        return db.InTransactionAsync(async c =>
-        {
-            var merchantId = id ?? Guid.CreateVersion7();
-            await c.ExecuteAsync("insert into pay.merchant (id, name, fee_bps, webhook_url, receivable_limit_minor) values (@merchantId, @name, @feeBps, @webhookUrl, @receivableLimitMinor)", new { merchantId, name, feeBps, webhookUrl, receivableLimitMinor });
-            await LedgerService.OpenMerchantAccountsAsync(c, merchantId);
-            await Audit.WriteAsync(c, by, "merchant.create", $"merchant:{merchantId}", merchantId);
-            return merchantId;
-        });
+        await c.ExecuteAsync("insert into pay.merchant (id, name, category, fee_bps, webhook_url, receivable_limit_minor) values (@merchantId, @name, @category, @feeBps, @webhookUrl, @receivableLimitMinor)", new { merchantId, name, category, feeBps, webhookUrl, receivableLimitMinor });
+        await LedgerService.OpenMerchantAccountsAsync(c, merchantId);
+        await Audit.WriteAsync(c, by, "merchant.create", $"merchant:{merchantId}", merchantId);
+        return merchantId;
     }
 
     /// <summary>How far a merchant may go into debt with us, for refunds of money they already have. A credit decision, so it needs a reason.</summary>

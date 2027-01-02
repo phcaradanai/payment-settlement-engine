@@ -20,6 +20,8 @@ flowchart LR
   end
   M -->|API key, idempotency key| A
   C -->|company sign-in or demo key| A
+  S[Shop's till] -->|name and password| A
+  R[Customer's phone] -->|address of one receipt| A
   I[Company's<br/>identity provider] -.->|who, which role,<br/>second factor| A
   A --> DB
   W --> DB
@@ -159,10 +161,12 @@ A merchant is only paid from money that has arrived: a provider statement confir
 
 ## Data
 
+Cash and PromptPay transfers go straight to the shop. They are sales in `pay`, and never touch the ledger, which holds only money that passes through us. See [ADR 0011](../adr/0011-shops-of-ordinary-people.md).
+
 | Schema | Holds |
 |---|---|
 | `ledger` | Accounts, journals, postings, balance projection. Written only through `ledger.post_journal`. |
-| `pay` | Merchants, API keys, staff and their sessions, payments, refunds, provider attempts, idempotency keys, inbound webhooks |
+| `pay` | Merchants, their products, sales, cash drawers and people, API keys, staff and their sessions, payments, refunds, provider attempts, idempotency keys, inbound webhooks |
 | `settle` | Batches and their frozen items |
 | `recon` | Statements, lines, runs, cases |
 | `ops` | Outbox, inbox, notification deliveries, adjustments, audit trail, `verify_invariants()` |
@@ -193,5 +197,6 @@ Lock order, the same everywhere: attempt, then payment or batch, then balance ro
 | [0008](../adr/0008-refunds-after-payout.md) | Refunding a payment that was already paid out |
 | [0009](../adr/0009-staff-sign-in.md) | Staff sign in with their company account |
 | [0010](../adr/0010-merchant-webhooks.md) | Notifications to any merchant on the internet |
+| [0011](../adr/0011-shops-of-ordinary-people.md) | A till for ordinary people: cash, PromptPay, receipts, accounts and the installation |
 
-For use outside the demo: [running it for real](production.md) and [connecting a payment provider](provider-adapter.md).
+For use outside the demo: [a shop on its own computer](../shop/README.md), [running it for real](production.md) and [connecting a payment provider](provider-adapter.md).

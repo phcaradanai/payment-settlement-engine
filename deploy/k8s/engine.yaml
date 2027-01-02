@@ -27,12 +27,15 @@ spec:
             - { name: Tools__AppPassword, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DB_APP_PASSWORD } } }
             - { name: Sandbox__Personas__0__Name, value: Mango Stall }
             - { name: Sandbox__Personas__0__Role, value: merchant }
+            - { name: Sandbox__Personas__0__Category, value: fruit }
             - { name: Sandbox__Personas__0__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_MANGO } } }
             - { name: Sandbox__Personas__1__Name, value: Noodle Bar }
             - { name: Sandbox__Personas__1__Role, value: merchant }
+            - { name: Sandbox__Personas__1__Category, value: noodles }
             - { name: Sandbox__Personas__1__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_NOODLE } } }
             - { name: Sandbox__Personas__2__Name, value: Quiet Bookshop }
             - { name: Sandbox__Personas__2__Role, value: merchant }
+            - { name: Sandbox__Personas__2__Category, value: books }
             - { name: Sandbox__Personas__2__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_BOOKSHOP } } }
             - { name: Sandbox__Personas__3__Name, value: Olivia }
             - { name: Sandbox__Personas__3__Role, value: operator }
@@ -118,12 +121,15 @@ spec:
             - { name: Sandbox__Enabled, value: "true" }
             - { name: Sandbox__Personas__0__Name, value: Mango Stall }
             - { name: Sandbox__Personas__0__Role, value: merchant }
+            - { name: Sandbox__Personas__0__Category, value: fruit }
             - { name: Sandbox__Personas__0__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_MANGO } } }
             - { name: Sandbox__Personas__1__Name, value: Noodle Bar }
             - { name: Sandbox__Personas__1__Role, value: merchant }
+            - { name: Sandbox__Personas__1__Category, value: noodles }
             - { name: Sandbox__Personas__1__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_NOODLE } } }
             - { name: Sandbox__Personas__2__Name, value: Quiet Bookshop }
             - { name: Sandbox__Personas__2__Role, value: merchant }
+            - { name: Sandbox__Personas__2__Category, value: books }
             - { name: Sandbox__Personas__2__Token, valueFrom: { secretKeyRef: { name: pse-secrets, key: PSE_DEMO_BOOKSHOP } } }
             - { name: Sandbox__Personas__3__Name, value: Olivia }
             - { name: Sandbox__Personas__3__Role, value: operator }

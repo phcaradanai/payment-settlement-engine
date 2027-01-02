@@ -13,3 +13,4 @@ TestResults/
 out/
 tests/E2E/test-results/
 tests/E2E/playwright-report/
+/shop-files/

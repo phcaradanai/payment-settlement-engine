@@ -65,6 +65,7 @@ case "$command" in
     compose --profile tools build -q api worker provider tools
     . scripts/scan.sh
     ;;
+  shop-drill) . scripts/shop-drill.sh ;;
   production-drill)
     # Builds the images, starts them the way production has to run, and checks it from outside. Leaves nothing behind unless KEEP=1.
     sh scripts/init-env.sh
@@ -123,6 +124,7 @@ fault-demo         timeouts, duplicates, races and a real broker outage against 
 reconcile-demo     plant errors in a provider statement and grade what the reconciler finds
 pitr-drill         kill a database under load and restore it, then restore to the moment before a mistake
 production-drill   run it all in Production mode with TLS, a real identity provider and a second factor, and check it from outside
+shop-drill         the installation for one shop from the first start to the internet, in a separate copy
 restore-drill      back up, restore into an empty server, verify the ledger, take a payment there
 scan               list what is inside the images and look for known vulnerabilities
 smoke | verify     one payment end to end | re-check every ledger invariant

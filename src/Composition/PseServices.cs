@@ -24,8 +24,10 @@ public static class PseServices
         var connection = config["Database:ConnectionString"] ?? throw new InvalidOperationException("Database:ConnectionString is not set.");
         var provider = Options<ProviderOptions>("Provider");
         var notifications = Options<NotificationOptions>("Notifications");
-        if (provider.ApiKey.Length < 16) throw new InvalidOperationException("Provider:ApiKey must be at least 16 characters.");
-        if (provider.WebhookSecrets.Length == 0 || provider.WebhookSecrets.Any(s => s.Length < 16)) throw new InvalidOperationException("Provider:WebhookSecrets must hold at least one secret of 16 or more characters.");
+        // Without a provider there is nobody to talk to, and no secret that could make somebody's webhook look like one of theirs.
+        if (!provider.Enabled) provider.WebhookSecrets = [];
+        if (provider.Enabled && provider.ApiKey.Length < 16) throw new InvalidOperationException("Provider:ApiKey must be at least 16 characters.");
+        if (provider.Enabled && (provider.WebhookSecrets.Length == 0 || provider.WebhookSecrets.Any(s => s.Length < 16))) throw new InvalidOperationException("Provider:WebhookSecrets must hold at least one secret of 16 or more characters.");
         if (notifications.MasterSecret.Length < 32) throw new InvalidOperationException("Notifications:MasterSecret must be at least 32 characters.");
 
         services.AddSingleton(_ => Db.Create(connection));
@@ -48,6 +50,12 @@ public static class PseServices
         services.AddSingleton(Options<AccessOptions>("Access"));
         services.AddSingleton<AccessService>();
         services.AddSingleton<StaffSessions>();
+        services.AddSingleton(Options<ShopOptions>("Shop"));
+        services.AddSingleton<ShopService>();
+        services.AddSingleton<ShopAccounts>();
+        services.AddSingleton<ShopReport>();
+        services.AddSingleton<SaleService>();
+        services.AddSingleton<DrawerService>();
         services.AddSingleton(Options<ReconciliationOptions>("Reconciliation"));
         services.AddSingleton<ReconciliationService>();
         services.AddSingleton<ICorrectionRules, CorrectionRules>();

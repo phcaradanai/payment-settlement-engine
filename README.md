@@ -1,38 +1,54 @@
 # Payment Settlement Engine
 
-A simulated payment system with a double-entry ledger, refunds, merchant settlement and reconciliation, built to stay correct when a process, a network or the provider fails in the middle of a payment.
+A till for small shops, on top of a payment system with a double-entry ledger, refunds, settlement and reconciliation that stays correct when a process, a network or the provider fails in the middle of a payment. In Thai and English.
 
-> **Lab project.** Every payment, merchant and statement is synthetic. It moves no real money, handles no card data, connects to no real gateway, and is certified by nobody. It can be [installed the way production needs it](docs/architecture/production.md), and that page also lists what is missing before real money.
+**ใช้กับร้านของคุณได้เลย:** [คู่มือติดตั้งทีละขั้น ภาษาไทย](docs/shop/README.th.md) รับเงินสดและพร้อมเพย์ ออกใบเสร็จ ดูยอดขาย ไม่มีค่าใช้จ่าย
+
+![The selling page of a fruit stall in Thai: products with pictures and prices on the left, the basket on the right](docs/images/shop/sell.png)
+
+| I want to | Go to |
+|---|---|
+| **Use it in my shop.** Cash and PromptPay transfers to your own account, receipts, takings. No programming. | [Open a shop on your own computer](docs/shop/README.md) |
+| **Try all of it,** cards and settlement included, with made-up money | [Run the demo](#run-the-demo) |
+| **See how it works** and how it was tested | [How it works](#how-it-works), [Evidence](#evidence) |
+
+> **What is real and what is not.** Cash and PromptPay work for real, because they go straight to the shop and need nobody in between. Everything about cards is **simulated**: no real card is charged, no real gateway is connected, no real settlement is paid, and the shops in the demo are invented. Nothing here is certified by anybody. [What is missing before real card money](docs/architecture/production.md#what-is-missing-before-real-money).
+
+The other side, for the people who look after everybody's money:
 
 ![The ledger page. The window shows a 3D town on endless ground, split by a white line: blue on the left for the money we hold, mango on the right for the merchants and fees it belongs to, with piles of coins beside each building. In front of it, a white panel lists the accounts and journals around the same kind of line, debits to the left and credits to the right](docs/images/ledger.png)
 
 ## What it does
 
+- **Till:** pictures of products, change to give back, a QR code with the amount for each PromptPay transfer, baskets that wait, discounts, card payments or a payment link (simulated).
+- **Receipts:** on the screen, on paper, as a picture for a chat, or behind an address that only the customer has. With a photo of the transfer slip, if you want to keep one.
+- **For the owner:** takings by day and by way to pay, best sellers, a file for Excel, a count of the cash drawer, and cashiers who see none of that.
 - **Payments:** authorize, capture, void, partial refunds, against a simulated provider that can be slow, silent, wrong or repetitive on demand.
 - **Ledger:** every movement of money is a balanced, append-only journal. PostgreSQL enforces that, not the application.
 - **Settlement:** merchants are paid in batches that one person prepares and another approves, only from money that has arrived. If a customer returns something after that, [the merchant owes us their share](docs/adr/0008-refunds-after-payout.md) and the next payout is smaller by it.
 - **Notifications:** merchants name their own server, get signed messages in the [Standard Webhooks](https://www.standardwebhooks.com/) format, and see what was delivered. [Names that lead into our own network](docs/adr/0010-merchant-webhooks.md) are never connected to.
 - **Staff sign-in:** with the [company's own accounts](docs/adr/0009-staff-sign-in.md) over OpenID Connect, with a second factor and exactly one role per person. The demo uses keys instead.
 - **Reconciliation:** imports the provider's CSV statement, matches it line by line and opens a case for every disagreement. It never adjusts the books by itself. Where a person has to, [a second one approves it](docs/adr/0007-corrections.md), and neither can take money that a payment still needs.
-- **Console:** a [till for merchants](docs/images/payment.png) that shows how far each payment's money has come, a ledger explorer that can replay the books journal by journal, [settlement](docs/images/settlement.png), [reconciliation](docs/images/reconciliation.png) and [operations](docs/images/operations.png). The town around it is drawn from the account balances and only illustrates them: every number is also on the page, which works the same without WebGL. Where the processor has to draw, the town is simpler and drawn only when something changed.
+- **Console:** a ledger explorer that can replay the books journal by journal, [settlement](docs/images/settlement.png), [reconciliation](docs/images/reconciliation.png), [operations](docs/images/operations.png), and [every step of a card payment](docs/images/payment.png). The town around it is drawn from the account balances: each shop is a building of its kind, larger if it sells more. It only illustrates them: every number is also on the page, which works the same without WebGL. Where the processor has to draw, the town is simpler and drawn only when something changed.
 
-## Run it in five minutes
+## Run the demo
 
 You need Docker with Compose. On Windows you also need Git, because the scripts use the shell that comes with it.
 
 | Linux, macOS | Windows (PowerShell) | |
 |---|---|---|
 | `make up` | `scripts\pse.ps1 up` | Build and start. The first build downloads images and takes longer. |
-| `make seed` | `scripts\pse.ps1 seed` | Create payments, a settlement and a statement with errors |
+| `make seed` | `scripts\pse.ps1 seed` | Eight shops with products and four weeks of sales, payments, a settlement and a statement with errors |
 
 Open **http://127.0.0.1:18080** and pick a person on the sign-in page. The page lists only demo users with random keys made for your machine.
 
 A tour:
 
-1. **Mango Stall** (merchant): take a payment, let the provider "capture, then drop the connection", and watch the payment resolve itself.
-2. **Olivia** (operator): open Ledger and follow that payment's journal. Open Reconciliation, get a statement with 6 mistakes and import it. Prepare a settlement.
+1. **Mango Stall** (a shop): press some fruit, take cash, and look at the receipt. Then sell by PromptPay and by card. The QR codes of the demo lead to nobody. "Open a shop of my own" starts with an empty one.
+2. **Olivia** (operator): open Ledger and follow the journal of that card payment. Open Reconciliation, get a statement with 6 mistakes and import it. Prepare a settlement.
 3. **Anan** (approver): approve it. Olivia cannot, because she prepared it. In Ledger, press "Replay the books" to watch every journal so far, one after another.
 4. **Olivia**, Operations: provider events, notifications, ledger checks and the audit trail.
+5. **Mango Stall** again, Settings, For programmers: take a payment through the API, let the provider "capture, then drop the connection", and watch it resolve itself.
 
 | Command | What it shows |
 |---|---|
@@ -40,6 +56,7 @@ A tour:
 | `make reconcile-demo` | Plants errors in a statement and grades what the reconciler finds |
 | `make restore-drill` | Backs up, restores into an empty server, compares the books, takes a payment there |
 | `make pitr-drill` | Kills the database while payments come in, restores from the continuous backup, and counts what is missing |
+| `make shop-drill` | Installs a shop, sells, restores a backup, moves to a new computer and serves it over https |
 | `make production-drill` | Starts everything with production settings, TLS and a real identity provider (Keycloak), and tries it from outside |
 | `make scan` | Lists what is inside the images and looks for known vulnerabilities |
 | `make verify` | Re-checks every financial rule from the raw rows |
@@ -54,7 +71,8 @@ On Windows, arguments follow directly: `scripts\pse.ps1 up --observe`.
 
 ```mermaid
 flowchart LR
-  M[Merchant] -->|idempotency key| A[Api]
+  S[Till] -->|cash, PromptPay, card| A[Api]
+  M[Web shop] -->|idempotency key| A
   C[Console] --> A
   A --> DB[(PostgreSQL<br/>payments + ledger + outbox)]
   W[Worker] --> DB
@@ -73,21 +91,22 @@ The core idea: write down what you are about to ask the provider, ask without ho
 | Provider statement matches | Bank 100.00 | Provider clearing 100.00 |
 | Payout confirmed | Merchant payable 97.00 | Bank 97.00 |
 
-Read more: [architecture and state diagrams](docs/architecture/README.md), [accounting model](docs/accounting-model/README.md), [security model](docs/architecture/security.md), [running it for real](docs/architecture/production.md), [decisions](docs/adr), [runbooks](docs/runbooks/README.md), [case study](docs/case-study/README.md), [OpenAPI](contracts/openapi.json), [events](contracts/events.json).
+Read more: [architecture and state diagrams](docs/architecture/README.md), [accounting model](docs/accounting-model/README.md), [security model](docs/architecture/security.md), [a shop on its own computer](docs/shop/README.md), [running it for real](docs/architecture/production.md), [decisions](docs/adr), [runbooks](docs/runbooks/README.md), [case study](docs/case-study/README.md), [OpenAPI](contracts/openapi.json), [events](contracts/events.json).
 
 ## Evidence
 
-Measured on 2026-12-30 and 31 on one laptop, with synthetic transactions.
+Measured from 2026-12-30 to 2027-01-01 on one laptop, with synthetic transactions. The load runs are from the version before the till. Since then, the path of a card payment gained one check of a setting.
 
 | Check | Result |
 |---|---|
-| Automated tests | 415 passed: 154 unit, 209 integration on real PostgreSQL and Kafka, 19 contract, 10 crash, 23 browser |
+| Automated tests | 485 passed: 174 unit, 235 integration on real PostgreSQL and Kafka, 27 contract, 10 crash, 39 browser |
+| A shop, from installing to moving to another computer | Sold, backed up, refused two damaged backups and noticed two failed ones, restored, opened again elsewhere with every sale, served over https |
 | One capture sent 100 times at once | 1 capture at the provider, 1 journal |
 | 43 load runs, up to 250 requests/s | 0 unbalanced journals, 0 duplicate captures, 0 broken invariants |
 | Reconciling 15,514 statement lines with 300 planted errors | All 349 expected cases found, none missed, none extra, in 3.1 s |
 | The same with 24,134 lines, earlier version | All 338 found, none missed, in 11.2 s. Two extra cases turned out to be [real](docs/benchmarks/README.md#reconciliation). |
 | Broker stopped during payments | 5 of 5 payments booked, every notification delivered after the restart |
-| Restore into an empty server | Same ledger digest, next payment taken 52 s after the backup started |
+| Restore into an empty server | Same ledger digest, next payment taken 66 s after the backup started |
 | Database killed while eight clients paid | All 303 confirmed payments were on the restored server, 28 of 28 ledger checks passed. The archive received every change synchronously. |
 | Production settings, TLS, Keycloak with one-time codes | 21 of 21 checks from outside passed: what has to work works, and what has to be refused is refused |
 | Going back one release and forward again | Same data, a payment taken at each step, all 19 ledger checks of that version passed. [Only for upgrades that add things](docs/runbooks/backup-restore.md#going-back-a-release). |
@@ -117,6 +136,13 @@ The earlier version threw away its query plans after every request and held shar
 | A late and an ordinary refund count on the same money | One of them is refused | `Late_and_ordinary_refunds_at_the_same_moment_cannot_count_on_the_same_money` |
 | A payout while a late refund has no answer yet | Refused until it has one | `Nothing_is_paid_out_that_a_refund_without_an_answer_still_counts_on` |
 | A debt written off while a settlement takes it back | One of them sees the other | `A_debt_cannot_be_given_up_and_taken_back_at_the_same_moment` |
+| The same basket sent twice, or after a reload | Sold once | `The_same_basket_sent_many_times_is_sold_once` |
+| A price changes while the customer waits | Refused, with the new price on the screen | `A_sale_that_does_not_add_up_or_is_out_of_date_is_refused` |
+| Many tills write receipts at once | No number is missing or given twice | `Receipt_numbers_have_no_gap_and_no_double_when_many_tills_sell_at_once` |
+| The answer to a sale gets lost, then the basket changes | Nothing is charged or dropped until a person says whether it is a new sale | `when the answer to a sale gets lost, a person decides whether the changed basket is a new one` |
+| Two browser tabs sell from one basket | One sale, and the next customer starts with an empty basket and no discount | `two tabs are one counter, and a discount leaves with its customer` |
+| Somebody finds the till open and signed in | Can sell, but not take over the shop or redirect its transfers | `Whoever_finds_a_till_open_can_neither_take_the_shop_over_nor_its_transfers` |
+| A backup of a shop breaks off, or its file is damaged | It never counts as a backup, and restoring it changes nothing | `make shop-drill` |
 | A payout when the bank account is too low | Waits, and is never requested | `A_payout_waits_until_the_bank_account_holds_enough_for_it` |
 | A merchant's address leads into our network | Never connected to | `A_public_name_that_leads_into_our_network_is_never_connected_to` |
 | One merchant's server hangs, with thousands of notifications waiting | The others get theirs | `A_receiver_that_hangs_does_not_hold_up_the_others` |
@@ -129,6 +155,8 @@ The crash tests start the real API and worker as processes and kill them at a ch
 
 ## Limitations
 
+- **The till cannot see a bank account.** A person confirms each transfer. It keeps no stock, prints no tax invoice, and each browser has its own parked baskets.
+- **For one computer, or a server you run yourself.** There is no hosted version. [What that means for many shops](docs/shop/README.md#many-shops-on-one-server).
 - **Simulated provider.** Its failures are the ones I thought of. A real one has others.
 - **A credit to a merchant is recorded, not paid out.** Settlements contain payments only. Money marked as received by a correction cannot be marked back.
 - **One currency** (THB), one capture per payment, no provider fees, no disputes, no tax.
@@ -144,11 +172,11 @@ The crash tests start the real API and worker as processes and kill them at a ch
 
 ```
 src/            Api, Worker, Payments, Ledger, Settlement, Reconciliation, ProviderSimulator, Tools (demos)
-web/            operator and merchant console (React)
+web/            till, and console for merchants and staff (React)
 db/migrations/  schema, constraints, posting function, invariant checks
 tests/          Unit, Integration, Contract, Fault (process kills), E2E (browser), Load (k6)
 contracts/      OpenAPI and event contracts, checked by tests
-deploy/         Compose (supported), production rehearsal, continuous backup, Kubernetes manifests
+deploy/         Compose (supported), the installation for a shop, production rehearsal, continuous backup, Kubernetes manifests
 observability/  Grafana dashboard and alert rules
 fixtures/       a synthetic statement with planted errors and its answer key
 docs/           architecture, decisions, accounting, runbooks, benchmarks, case study

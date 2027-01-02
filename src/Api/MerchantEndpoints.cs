@@ -15,6 +15,8 @@ public sealed record WebhookTest(Guid EventId);
 public sealed record MerchantDelivery(Guid EventId, string EventType, string Status, int Tries, int? LastStatus, string? LastError, DateTime CreatedAt, DateTime? DeliveredAt);
 public sealed record WebhookUrlRequest(string? Url);
 public sealed record RotateRequest(int? OverlapMinutes = null);
+/// <param name="YourPassword">Of whoever asks, if it is a person of the shop and not a key.</param>
+public sealed record RotateKeyRequest(int? OverlapMinutes = null, string? YourPassword = null);
 public sealed record Caller(string Name, string Role, Guid? MerchantId);
 
 public static class MerchantEndpoints
@@ -50,14 +52,14 @@ public static class MerchantEndpoints
         payments.MapGet("/", (string? status, string? reference, Guid? before, int? limit, HttpContext h, Db db, CancellationToken ct) => ListAsync(db, h.Actor().MerchantId, status, reference, before, limit, ct))
             .WithSummary("List payments, newest first").WithDescription("reference finds payments whose order reference starts with this text, ignoring case.");
 
-        app.MapGet("/v1/me", (HttpContext h) => new Caller(h.Actor().Name, h.Actor().Role, h.Actor().MerchantId)).Roles(Roles.Merchant, Roles.Operator, Roles.Approver, Roles.Auditor)
+        app.MapGet("/v1/me", (HttpContext h) => new Caller(h.Actor().Name, h.Actor().Role, h.Actor().MerchantId)).Roles(Roles.Merchant, Roles.Cashier, Roles.Operator, Roles.Approver, Roles.Auditor)
             .WithTags("Access").WithSummary("Read who an API key belongs to and what it may do");
 
         var self = app.MapGroup("/v1/merchant").WithTags("Merchant").Roles(Roles.Merchant);
         self.MapGet("/webhook", (HttpContext h, Db db, NotificationOptions options, CancellationToken ct) => SettingsAsync(h, db, options, ct)).WithSummary("Read the notification URL and signing secret");
         self.MapPost("/webhook/secret/rotate", async (RotateRequest? body, HttpContext h, AccessService access, Db db, NotificationOptions options, CancellationToken ct) =>
         {
-            await access.RotateWebhookSecretAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body, 1440));
+            await access.RotateWebhookSecretAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body?.OverlapMinutes, 1440));
             return await SettingsAsync(h, db, options, ct);
         }).ProducesProblem(422).WithSummary("Replace the signing secret").WithDescription("Until the overlap is over (a day, unless overlap_minutes says otherwise), every notification is signed with both secrets.");
         self.MapPost("/webhook/test", async (HttpContext h, Db db) =>
@@ -76,8 +78,11 @@ public static class MerchantEndpoints
             """, new { h.Actor().MerchantId, Size = Math.Clamp(limit ?? 50, 1, 500) }, ct)).WithSummary("List recent notifications and what your receiver answered");
         self.MapPut("/webhook", async (WebhookUrlRequest body, HttpContext h, AccessService access) => { await access.SetWebhookUrlAsync(h.Actor(), h.Actor().MerchantId!.Value, body.Url); return Results.NoContent(); })
             .ProducesProblem(422).WithSummary("Change the notification URL").WithDescription("Which addresses are allowed depends on the installation: a fixed list, or any https address on the public internet.");
-        self.MapPost("/api-keys/rotate", async (RotateRequest? body, HttpContext h, AccessService access) =>
-            await access.RotateKeyAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body, 60))).WithSummary("Issue a new API key and let the old ones expire").WithDescription("The new token is shown once.");
+        self.MapPost("/api-keys/rotate", async (RotateKeyRequest? body, HttpContext h, AccessService access, ShopAccounts accounts) =>
+        {
+            if (!await accounts.ConfirmAsync(ShopEndpoints.OwnToken(h), body?.YourPassword, ShopEndpoints.From(h))) throw ShopAccounts.NotConfirmed();
+            return await access.RotateKeyAsync(h.Actor(), h.Actor().MerchantId!.Value, Overlap(body?.OverlapMinutes, 60));
+        }).ProducesProblem(403).ProducesProblem(422).ProducesProblem(429).WithSummary("Issue a new API key and let the old ones expire").WithDescription("The new token is shown once. A person of the shop has to give your_password.");
 
         app.MapPost("/v1/webhooks/mock", async (HttpRequest request, WebhookInbox inbox) =>
         {
@@ -96,7 +101,7 @@ public static class MerchantEndpoints
           .WithSummary("Receive a provider event").WithDescription("Signed with HMAC-SHA256 over the raw body in the Pse-Signature header. Acknowledged once stored.");
     }
 
-    private static TimeSpan Overlap(RotateRequest? body, int standard) => (body?.OverlapMinutes ?? standard) is >= 0 and <= 10_080 and var minutes ? TimeSpan.FromMinutes(minutes)
+    private static TimeSpan Overlap(int? wanted, int standard) => (wanted ?? standard) is >= 0 and <= 10_080 and var minutes ? TimeSpan.FromMinutes(minutes)
         : throw DomainException.Invalid("invalid_overlap", "overlap_minutes must be from 0 to 10080.");
 
     private static async Task<WebhookSettings> SettingsAsync(HttpContext h, Db db, NotificationOptions options, CancellationToken ct)
@@ -131,7 +136,7 @@ public static class MerchantEndpoints
         return new Page<Intent>(rows, rows.Count == size ? rows[^1].Id : null);
     }
 
-    private static string Key(string? key) => key is { Length: > 0 and <= 200 } && key.All(c => c is > ' ' and < (char)127) ? key
+    internal static string Key(string? key) => key is { Length: > 0 and <= 200 } && key.All(c => c is > ' ' and < (char)127) ? key
         : throw new DomainException(400, "idempotency_key_required", "Send an Idempotency-Key header of 1 to 200 visible ASCII characters.");
 
     private static async Task<IResult> Send(HttpContext context, Task<StoredResponse> work)

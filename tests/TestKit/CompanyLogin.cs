@@ -83,8 +83,10 @@ public sealed class Browser(string home) : IDisposable
     private readonly HttpClient http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     public Dictionary<string, string> Cookies { get; } = [];
     public List<string> SetCookies { get; } = [];
+    /// <summary>Where this browser seems to be. Only for a system that trusts a proxy on this computer.</summary>
+    public string? Address { get; init; }
 
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body = null, string? site = "same-origin", string? origin = null, bool byPerson = false)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body = null, string? site = "same-origin", string? origin = null, bool byPerson = false, string? key = null)
     {
         var uri = new Uri(new Uri(home), url);
         using var request = new HttpRequestMessage(method, uri);
@@ -92,6 +94,8 @@ public sealed class Browser(string home) : IDisposable
         if (site is not null) request.Headers.Add("Sec-Fetch-Site", site);
         if (origin is not null) request.Headers.Add("Origin", origin);
         if (byPerson) request.Headers.Add("Pse-Person", "1");
+        if (key is not null) request.Headers.Add("Idempotency-Key", key);
+        if (Address is not null) request.Headers.Add("X-Forwarded-For", Address);
         var isHome = uri.Authority == new Uri(home).Authority;
         if (isHome && Cookies.Count > 0) request.Headers.Add("Cookie", string.Join("; ", Cookies.Select(c => $"{c.Key}={c.Value}")));
         var response = await http.SendAsync(request);
@@ -116,9 +120,9 @@ public sealed class Browser(string home) : IDisposable
             if (url.StartsWith('/')) return url;
         }
     }
-    public async Task<ApiResult> Api(HttpMethod method, string path, object? body = null, string? site = "same-origin", string? origin = null, bool byPerson = false)
+    public async Task<ApiResult> Api(HttpMethod method, string path, object? body = null, string? site = "same-origin", string? origin = null, bool byPerson = false, string? key = null)
     {
-        using var r = await SendAsync(method, path, body, site, origin, byPerson);
+        using var r = await SendAsync(method, path, body, site, origin, byPerson, key);
         return new ApiResult(r.StatusCode, await r.Content.ReadAsStringAsync(), r.Headers);
     }
     public void Dispose() => http.Dispose();

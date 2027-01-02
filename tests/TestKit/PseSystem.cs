@@ -33,6 +33,7 @@ public sealed class ApiUser(HttpClient http, string baseUrl, string token)
         if (token.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (key is not null) request.Headers.Add("Idempotency-Key", key);
         if (body is string raw) request.Content = new StringContent(raw, Encoding.UTF8, "application/json");
+        else if (body is byte[] file) request.Content = new ByteArrayContent(file);
         else if (body is not null) request.Content = new StringContent(Json.Write(body), Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(request);
         return new ApiResult(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers);
@@ -97,6 +98,7 @@ public class PseSystem : IAsyncLifetime
     private readonly HttpClient http = new(new SocketsHttpHandler { MaxConnectionsPerServer = 200 }) { Timeout = TimeSpan.FromSeconds(30) };
 
     protected virtual bool RunWorker => true;
+    protected virtual bool SeedsPeople => true;
     protected virtual Dictionary<string, string?> Extra => [];
 
     public Dictionary<string, string?> Settings(string url) => new(new Dictionary<string, string?>
@@ -106,7 +108,7 @@ public class PseSystem : IAsyncLifetime
         ["Provider:BaseUrl"] = ProviderUrl, ["Provider:ApiKey"] = ProviderKey, ["Provider:TimeoutMs"] = "1500", ["Provider:WebhookSecrets:0"] = WebhookSecret,
         ["Notifications:MasterSecret"] = MasterSecret, ["Notifications:AllowedHosts:0"] = new Uri(ProviderUrl).Authority, ["Notifications:MaxTries"] = "3", ["Notifications:BaseDelayMs"] = "50",
         ["Recovery:GraceMs"] = "2500", ["Recovery:BaseDelayMs"] = "150", ["Recovery:MaxDelayMs"] = "1000",
-        ["RateLimit:PerSecond"] = "100000", ["RateLimit:PerAddress"] = "100000", ["Worker:PollMs"] = "50", ["Worker:VerifySeconds"] = "0",
+        ["RateLimit:PerSecond"] = "100000", ["RateLimit:PerAddress"] = "100000", ["RateLimit:SignInsPerMinute"] = "10000", ["Worker:PollMs"] = "50", ["Worker:VerifySeconds"] = "0",
     }.Concat(Extra).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value));
 
     public virtual async Task InitializeAsync()
@@ -119,6 +121,7 @@ public class PseSystem : IAsyncLifetime
             ["Sim:WebhookUrl"] = ApiUrl + "/v1/webhooks/mock", ["Sim:HoldReplyMs"] = "2500", ["Sim:PendingMs"] = "600",
         });
 
+        if (!SeedsPeople) return;
         (MerchantId, Merchant) = await NewMerchantAsync("Mango Stall", 300);
         (OtherMerchantId, OtherMerchant) = await NewMerchantAsync("Noodle Bar", 250);
         Operator = await StaffAsync("operator", "olivia");
@@ -146,10 +149,10 @@ public class PseSystem : IAsyncLifetime
         await Task.WhenAll(Api.DisposeAsync().AsTask(), Worker.DisposeAsync().AsTask(), provider.DisposeAsync().AsTask());
     }
 
-    public async Task<(Guid Id, ApiUser User)> NewMerchantAsync(string name, int feeBps, string? webhookPath = null)
+    public async Task<(Guid Id, ApiUser User)> NewMerchantAsync(string name, int feeBps, string? webhookPath = null, string category = "other")
     {
         var access = new AccessService(Db.App, new NotificationOptions { AllowedHosts = [new Uri(ProviderUrl).Authority] }, new AccessOptions());
-        var id = await access.CreateMerchantAsync(Actor.System, name, feeBps, webhookPath is null ? null : ProviderUrl + webhookPath);
+        var id = await access.CreateMerchantAsync(Actor.System, name, feeBps, webhookPath is null ? null : ProviderUrl + webhookPath, category: category);
         var key = await Db.App.InTransactionAsync(c => AccessService.IssueAsync(c, Roles.Merchant, id, name));
         return (id, User(key.Token));
     }

@@ -18,7 +18,7 @@ public static class SandboxEndpoints
     {
         if (!options.Enabled) return;
         var group = app.MapGroup("/v1/sandbox").WithTags("Sandbox");
-        group.MapGet("/personas", () => options.Personas.Select(p => new { p.Name, p.Role, p.Token })).Open().WithSummary("Demo credentials (synthetic, local only)");
+        group.MapGet("/personas", () => options.Personas.Select(p => new { p.Name, p.Role, p.Token, p.Category })).Open().WithSummary("Demo credentials (synthetic, local only)");
         group.MapPost("/provider-statement", async (SandboxStatementRequest? body, IHttpClientFactory http, ProviderOptions provider, CancellationToken ct) =>
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(provider.BaseUrl), "/sim/statements"))

@@ -14,7 +14,7 @@ public sealed record ReasonRequest(string Reason);
 public sealed record ImportRequest(string Source, string Csv, DateTime CoverageThrough, string? Sha256 = null);
 public sealed record RerunRequest(string Source);
 public sealed record AdjustmentRequest(AdjustmentLine[] Postings, string Reason, Guid? CaseId = null);
-public sealed record CreateMerchantRequest(string Name, int FeeBps, string? WebhookUrl = null);
+public sealed record CreateMerchantRequest(string Name, int FeeBps, string? WebhookUrl = null, string Category = "other");
 public sealed record ReceivableLimitRequest(long LimitMinor, string Reason);
 public sealed record ReplayResult(int Queued);
 /// <param name="AmountMinor">What would be paid out: the payments' net less what the merchant owes us. Zero when they owe more than that.</param>
@@ -24,7 +24,7 @@ public sealed record SettlementDetail(Batch Batch, IReadOnlyList<BatchItem> Item
 public sealed class AccountRow
 {
     public Guid Id { get; init; } public string Code { get; init; } = ""; public string Type { get; init; } = ""; public string NormalSide { get; init; } = ""; public string Currency { get; init; } = "";
-    public Guid? MerchantId { get; init; } public string? MerchantName { get; init; } public bool Active { get; init; }
+    public Guid? MerchantId { get; init; } public string? MerchantName { get; init; } public string? MerchantCategory { get; init; } public bool Active { get; init; }
     public long DebitMinor { get; init; } public long CreditMinor { get; init; } public long BalanceMinor { get; init; }
 }
 public sealed class EntryRow
@@ -56,7 +56,7 @@ public sealed class WebhookRow
 {
     public string EventId { get; init; } = ""; public string Status { get; init; } = ""; public int Deliveries { get; init; } public int Tries { get; init; } public string? Note { get; init; } public string? Kind { get; init; } public string? ExternalId { get; init; } public DateTime ReceivedAt { get; init; } public DateTime? ProcessedAt { get; init; }
 }
-public sealed class MerchantRow { public Guid Id { get; init; } public string Name { get; init; } = ""; public int FeeBps { get; init; } public string? WebhookUrl { get; init; } public bool Active { get; init; } public DateTime CreatedAt { get; init; } public long PayableMinor { get; init; } public Guid PayableAccountId { get; init; } public long ReceivableMinor { get; init; } public long ReceivableLimitMinor { get; init; } }
+public sealed class MerchantRow { public Guid Id { get; init; } public string Name { get; init; } = ""; public string Category { get; init; } = ""; public int FeeBps { get; init; } public string? WebhookUrl { get; init; } public bool Active { get; init; } public DateTime CreatedAt { get; init; } public long PayableMinor { get; init; } /* All card payments so far, less fees. */ public long TurnoverMinor { get; init; } public Guid PayableAccountId { get; init; } public long ReceivableMinor { get; init; } public long ReceivableLimitMinor { get; init; } }
 public sealed class ImportRow { public Guid Id { get; init; } public string Source { get; init; } = ""; public string Checksum { get; init; } = ""; public int LineCount { get; init; } public int MatchedCount { get; init; } public int ExceptionCount { get; init; } public DateTime CoverageThrough { get; init; } public string ImportedBy { get; init; } = ""; public DateTime ReceivedAt { get; init; } }
 public sealed class BatchRow { public Guid Id { get; init; } public Guid MerchantId { get; init; } public string MerchantName { get; init; } = ""; public string Status { get; init; } = ""; public DateTime Cutoff { get; init; } public int ItemCount { get; init; } public long AmountMinor { get; init; } public long RecoveredMinor { get; init; } public long GrossMinor { get; init; } public string PayoutRef { get; init; } = ""; public string CreatedBy { get; init; } = ""; public string? ApprovedBy { get; init; } public DateTime CreatedAt { get; init; } public DateTime? CompletedAt { get; init; } }
 
@@ -74,13 +74,13 @@ public static class AdminEndpoints
         merchants.MapGet("/payment-intents", (Guid? merchantId, string? status, string? reference, Guid? before, int? limit, Db db, CancellationToken ct) => MerchantEndpoints.ListAsync(db, merchantId, status, reference, before, limit, ct)).Roles(Staff).WithSummary("List payments of all merchants");
         merchants.MapGet("/payment-intents/{id:guid}", async (Guid id, Db db, CancellationToken ct) => await MerchantEndpoints.ReadAsync(db, id, ct) ?? throw DomainException.NotFound("Payment intent")).Roles(Staff).WithSummary("Read any payment");
         merchants.MapGet("/merchants", (Db db, CancellationToken ct) => db.QueryAsync<MerchantRow>("""
-            select m.*, b.balance_minor as payable_minor, a.id as payable_account_id, d.balance_minor as receivable_minor
+            select m.*, b.balance_minor as payable_minor, b.credit_minor as turnover_minor, a.id as payable_account_id, d.balance_minor as receivable_minor
             from pay.merchant m join ledger.account a on a.merchant_id = m.id and a.type = 'MERCHANT_PAYABLE' join ledger.account_balance b on b.account_id = a.id
             join ledger.account r on r.merchant_id = m.id and r.type = 'MERCHANT_RECEIVABLE' join ledger.account_balance d on d.account_id = r.id order by m.created_at limit 500
             """, ct: ct)).Roles(Staff).WithSummary("List merchants with what we owe them and what they owe us");
         merchants.MapPut("/merchants/{id:guid}/receivable-limit", async (Guid id, ReceivableLimitRequest body, HttpContext h, AccessService access) => { await access.SetReceivableLimitAsync(h.Actor(), id, body.LimitMinor, body.Reason); return Results.NoContent(); }).Roles(Roles.Approver)
             .ProducesProblem(404).ProducesProblem(422).WithSummary("Decide how much a merchant may owe us").WithDescription("A refund of a payment that was already paid out is covered by what we still owe the merchant plus this limit.");
-        merchants.MapPost("/merchants", async (CreateMerchantRequest body, HttpContext h, AccessService access) => Results.Created("/v1/admin/merchants", new { id = await access.CreateMerchantAsync(h.Actor(), body.Name, body.FeeBps, body.WebhookUrl) })).Roles(Roles.Operator).WithSummary("Create a merchant");
+        merchants.MapPost("/merchants", async (CreateMerchantRequest body, HttpContext h, AccessService access) => Results.Created("/v1/admin/merchants", new { id = await access.CreateMerchantAsync(h.Actor(), body.Name, body.FeeBps, body.WebhookUrl, category: body.Category) })).Roles(Roles.Operator).WithSummary("Create a merchant");
         merchants.MapPost("/merchants/{id:guid}/api-keys", (Guid id, HttpContext h, AccessService access) => access.RotateKeyAsync(h.Actor(), id, TimeSpan.FromHours(1))).Roles(Roles.Operator).WithSummary("Issue a new key; old ones expire in an hour");
         merchants.MapGet("/merchants/{id:guid}/api-keys", (Guid id, Db db, CancellationToken ct) => db.QueryAsync<ApiKeyRow>("select id, prefix, role, merchant_id, actor, created_at, expires_at, revoked_at from pay.api_key where merchant_id = @id order by created_at desc", new { id }, ct)).Roles(Staff).WithSummary("List a merchant's keys (never the tokens)");
         merchants.MapPost("/api-keys/{id:guid}/revoke", async (Guid id, ReasonRequest body, HttpContext h, AccessService access) => { await access.RevokeKeyAsync(h.Actor(), id, body.Reason); return Results.NoContent(); }).Roles(Roles.Operator).WithSummary("Revoke a key immediately");
@@ -194,6 +194,6 @@ public static class AdminEndpoints
     }
 
     private const string AccountSql = """
-        select a.*, m.name as merchant_name, b.debit_minor, b.credit_minor, b.balance_minor from ledger.account a join ledger.account_balance b on b.account_id = a.id left join pay.merchant m on m.id = a.merchant_id
+        select a.*, m.name as merchant_name, m.category as merchant_category, b.debit_minor, b.credit_minor, b.balance_minor from ledger.account a join ledger.account_balance b on b.account_id = a.id left join pay.merchant m on m.id = a.merchant_id
         """;
 }

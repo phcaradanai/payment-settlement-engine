@@ -1,11 +1,20 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import type { Account, Payment } from './api';
+import type { Account, Category, Payment } from './api';
+import { t } from './i18n';
 
 /**
  * What the town in the background is told. Pages say where to look and the ledger says how much lies where.
  * The town only draws this. Nothing in the console depends on it being there.
  */
-export interface Pile { key: string; kind: 'provider' | 'bank' | 'fees' | 'merchant'; name: string; /** What we hold, or what someone is owed. Below zero when it is the other way round. */ minor: number; to?: string }
+export interface Pile {
+  key: string; kind: 'provider' | 'bank' | 'fees' | 'merchant'; name: string;
+  /** What we hold, or what someone is owed. Below zero when it is the other way round. */
+  minor: number; to?: string;
+  /** What a shop sells. Decides what its building looks like. */
+  category?: Category;
+  /** Everything this shop has earned so far, in satang. Decides how large its building is next to the others. */
+  turnover?: number;
+}
 export interface Stage {
   piles: Pile[];
   /** Keys of the places to look at. None means the whole town. */
@@ -58,14 +67,14 @@ export function useFocus(...keys: (string | undefined)[]) {
 }
 
 const kinds: Record<string, Pile['kind']> = { PROVIDER_CLEARING: 'provider', BANK_CLEARING: 'bank', FEE_REVENUE: 'fees', MERCHANT_PAYABLE: 'merchant' };
-const names: Record<Pile['kind'], string> = { provider: 'Card provider', bank: 'Our bank', fees: 'Our fees', merchant: '' };
+const nameOf = (kind: Pile['kind']) => ({ provider: t('Card provider'), bank: t('Our bank'), fees: t('Our fees'), merchant: '' })[kind];
 export const keyOf = (a: Account) => (a.merchant_id ? `m-${a.merchant_id}` : kinds[a.type] ?? 'fees');
-const ROOM = 4;
-/** One place for each account. The market has room for four shops: with more merchants, the last one stands for all the others together, so that both sides still add up. */
+/** One place for each account. The market has room for twelve shops. With more merchants the last place is a hall that all the others share, so that both sides still add up. */
+const ROOM = 12;
 /** What a merchant owes us is taken off what we owe them, and our own money lies with our fees: one pile, one owner. */
 const into: Record<string, [Pile['kind'], 1 | -1]> = { MERCHANT_RECEIVABLE: ['merchant', -1], PLATFORM_FUNDS: ['fees', 1] };
 export function pilesOf(accounts: Account[]): Pile[] {
-  const all = accounts.filter(a => kinds[a.type]).map((a): Pile => ({ key: keyOf(a), kind: kinds[a.type]!, name: a.merchant_name ?? names[kinds[a.type]!], minor: a.balance_minor, to: `/ledger/${a.id}` }));
+  const all = accounts.filter(a => kinds[a.type]).map((a): Pile => ({ key: keyOf(a), kind: kinds[a.type]!, name: a.merchant_name ?? nameOf(kinds[a.type]!), minor: a.balance_minor, to: `/ledger/${a.id}`, ...(a.merchant_category && { category: a.merchant_category, turnover: a.credit_minor }) }));
   for (const a of accounts) {
     const [kind, sign] = into[a.type] ?? [], pile = kind && all.find(p => p.key === (kind === 'merchant' ? `m-${a.merchant_id}` : kind));
     if (pile) pile.minor += sign! * a.balance_minor;
@@ -73,17 +82,17 @@ export function pilesOf(accounts: Account[]): Pile[] {
   const shops = all.filter(p => p.kind === 'merchant');
   if (shops.length <= ROOM) return all;
   const others = shops.slice(ROOM - 1);
-  return [...all.filter(p => !others.includes(p)), { key: 'others', kind: 'merchant', name: `${others.length} other shops`, minor: others.reduce((n, p) => n + p.minor, 0) }];
+  return [...all.filter(p => !others.includes(p)), { key: 'others', kind: 'merchant', name: t('{n} other shops', { n: others.length }), minor: others.reduce((n, p) => n + p.minor, 0) }];
 }
 
 export const nobodysMoney: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'> = { captured_minor: 0, refunded_minor: 0, fee_minor: 0, fee_reversed_minor: 0, merchant_net_minor: 0, provider_settled_at: null };
 /** Where the money of a single payment is. All a merchant may see, and enough for the example on the sign-in page. `late` is what the merchant owes back, because it was refunded after it had been paid out. */
-export function pilesOfPayment(p: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'>, merchant: { key: string; name: string }, paidOut: boolean, late = 0): Pile[] {
+export function pilesOfPayment(p: Pick<Payment, 'captured_minor' | 'refunded_minor' | 'fee_minor' | 'fee_reversed_minor' | 'merchant_net_minor' | 'provider_settled_at'>, merchant: { key: string; name: string; category?: Category }, paidOut: boolean, late = 0): Pile[] {
   const fee = p.fee_minor - p.fee_reversed_minor, held = p.captured_minor - p.refunded_minor;
   return [
-    { key: 'provider', kind: 'provider', name: names.provider, minor: p.provider_settled_at ? 0 : held },
-    { key: 'bank', kind: 'bank', name: names.bank, minor: p.provider_settled_at ? (paidOut ? fee - late : held) : 0 },
+    { key: 'provider', kind: 'provider', name: nameOf('provider'), minor: p.provider_settled_at ? 0 : held },
+    { key: 'bank', kind: 'bank', name: nameOf('bank'), minor: p.provider_settled_at ? (paidOut ? fee - late : held) : 0 },
     { ...merchant, kind: 'merchant', minor: paidOut ? -late : p.merchant_net_minor },
-    { key: 'fees', kind: 'fees', name: names.fees, minor: fee },
+    { key: 'fees', kind: 'fees', name: nameOf('fees'), minor: fee },
   ];
 }

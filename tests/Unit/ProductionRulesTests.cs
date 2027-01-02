@@ -69,4 +69,49 @@ public class ProductionRulesTests
         var e = Assert.Throws<InvalidOperationException>(() => ProductionRules.Require(Config(new() { ["Database:ConnectionString"] = "Host=db" }), "production", Part.Api));
         Assert.True(e.Message.Split('\n').Length > 10);
     }
+
+    // ---- A shop on its own computer ----
+    private static Dictionary<string, string?> GoodShop() => new()
+    {
+        ["Database:ConnectionString"] = "Host=db;Username=pse_app;Password=x", ["Tools:OwnerConnection"] = "Host=db;Username=pse_owner;Password=x", ["Provider:Enabled"] = "false", ["Provider:Sandbox"] = "false",
+        ["Notifications:MasterSecret"] = "m4ster-aaaa-bbbb-cccc-dddd-eeee-03", ["Access:StaffKeys"] = "false", ["AllowedHosts"] = "localhost;127.0.0.1", ["Shop:Setup"] = "true", ["Shop:Accounts"] = "true",
+    };
+
+    [Fact]
+    public void A_shop_needs_no_company_accounts_and_no_https_while_only_its_own_computer_can_reach_it()
+    {
+        foreach (var part in Enum.GetValues<Part>()) ProductionRules.Require(Config(GoodShop()), "Shop", part);
+        // Everything it leaves out is still missing from a real installation.
+        Assert.Throws<InvalidOperationException>(() => ProductionRules.Require(Config(GoodShop()), "Production", Part.Api));
+    }
+
+    [Theory]
+    [InlineData(Part.Api, "Provider:Enabled", null)]
+    [InlineData(Part.Api, "Sandbox:Enabled", "true")]
+    [InlineData(Part.Api, "Access:StaffKeys", null)]
+    [InlineData(Part.Worker, "Notifications:MasterSecret", "short")]
+    [InlineData(Part.Api, "AllowedHosts", null)]
+    [InlineData(Part.Api, "AllowedHosts", "*")]
+    [InlineData(Part.Tools, "Tools:OwnerConnection", "Host=db.elsewhere.test;Username=u;Password=x")]
+    public void Each_setting_that_is_unfit_for_a_shop_is_named(Part part, string setting, string? value)
+    {
+        var settings = GoodShop();
+        if (value is null) settings.Remove(setting); else settings[setting] = value;
+        Assert.StartsWith(setting.Split(':')[0], Assert.Single(ProductionRules.ShopProblems(Config(settings), part)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Once_others_can_reach_the_shop_it_needs_a_proxy_with_TLS_and_no_open_setup()
+    {
+        var settings = GoodShop();
+        settings["AllowedHosts"] = "localhost;shop.test";
+        Assert.Equal(2, ProductionRules.ShopProblems(Config(settings), Part.Api).Count());
+        settings["Http:TrustedProxies:0"] = "172.30.0.0/24";
+        Assert.StartsWith("Shop:SetupCode", Assert.Single(ProductionRules.ShopProblems(Config(settings), Part.Api)), StringComparison.Ordinal);
+        settings["Shop:SetupCode"] = "s3tup-aaaa-bbbb-cccc-dddd-06";
+        Assert.Empty(ProductionRules.ShopProblems(Config(settings), Part.Api));
+        settings.Remove("Shop:SetupCode");
+        settings["Shop:Setup"] = "false";
+        Assert.Empty(ProductionRules.ShopProblems(Config(settings), Part.Api));
+    }
 }

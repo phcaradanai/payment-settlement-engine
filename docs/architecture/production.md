@@ -2,9 +2,11 @@
 
 What this repository brings for real use, what was tried, and what is missing. The last part is the important one.
 
+> **A shop that wants to take cash and PromptPay needs none of this.** It has an [installation of its own](../shop/README.md), started by a double-click. This page is for whoever processes card payments for others.
+
 ## In one paragraph
 
-Set `ASPNETCORE_ENVIRONMENT=Production` (every other name counts as Production too, except `Sandbox`, `Development`, `Testing` and `Rehearsal`) and the API, the worker and the tools refuse to start until every setting is fit for it: TLS to the database with a checked certificate, TLS in front, staff through the company's sign-in with a second factor, no demo, no shared or guessable secrets, three copies of every event. They name what is wrong, all at once, and never print a value. `make production-drill` starts the whole system that way on one machine and tries it from outside.
+Set `ASPNETCORE_ENVIRONMENT=Production` (every other name counts as Production too, except `Sandbox`, `Development`, `Testing` and `Rehearsal`, and `Shop`, which has rules of its own for a till without a card provider) and the API, the worker and the tools refuse to start until every setting is fit for it: TLS to the database with a checked certificate, TLS in front, staff through the company's sign-in with a second factor, no demo, no shared or guessable secrets, three copies of every event. They name what is wrong, all at once, and never print a value. `make production-drill` starts the whole system that way on one machine and tries it from outside.
 
 ## Settings
 

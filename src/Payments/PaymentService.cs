@@ -17,7 +17,7 @@ public interface IRefundGuard
     Task<bool> RequireCoverAsync(NpgsqlConnection c, Intent intent, long amountMinor);
 }
 
-public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard refundGuard)
+public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard refundGuard, ProviderOptions provider)
 {
     /// <summary>THB 10 million. Keeps every sum in this lab far away from the 64-bit limit.</summary>
     public const long MaxAmountMinor = 1_000_000_000;
@@ -25,6 +25,7 @@ public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard r
     public Task<StoredResponse> CreateAsync(Actor merchant, string key, CreateIntentRequest request)
     {
         var merchantId = merchant.MerchantId!.Value;
+        provider.RequireEnabled();
         if (request.AmountMinor is not (> 0 and <= MaxAmountMinor))
             throw DomainException.Invalid("invalid_amount", $"amount_minor must be an integer from 1 to {MaxAmountMinor}.");
         if (request.Currency != LedgerService.Currency) throw DomainException.Invalid("unsupported_currency", "Only THB is supported.");
@@ -36,16 +37,18 @@ public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard r
             var id = Guid.CreateVersion7();
             var existing = await Idempotency.BeginAsync(c, merchantId, "create", key, Idempotency.Hash("create", Guid.Empty, request), id);
             if (existing is not null) return new StoredResponse(existing.ResponseCode!.Value, existing.ResponseBody!, true);
-            var intent = await c.QuerySingleAsync<Intent>("""
-                insert into pay.payment_intent (id, merchant_id, reference, amount_minor, currency, status, fee_bps, sandbox_scenario)
-                select @id, m.id, @Reference, @AmountMinor, @Currency, 'CREATED', m.fee_bps, @SandboxScenario from pay.merchant m where m.id = @merchantId
-                returning *
-                """, new { id, merchantId, request.Reference, request.AmountMinor, request.Currency, request.SandboxScenario });
+            var intent = await InsertIntentAsync(c, id, merchantId, request.Reference, request.AmountMinor.Value, request.SandboxScenario);
             var body = Json.Write(intent);
             await Idempotency.CompleteAsync(c, merchantId, "create", key, 201, body);
             return new StoredResponse(201, body, false);
         });
     }
+
+    internal Task<Intent> InsertIntentAsync(NpgsqlConnection c, Guid id, Guid merchantId, string reference, long amountMinor, string? scenario) => c.QuerySingleAsync<Intent>("""
+        insert into pay.payment_intent (id, merchant_id, reference, amount_minor, currency, status, fee_bps, sandbox_scenario)
+        select @id, m.id, @reference, @amountMinor, @Currency, 'CREATED', m.fee_bps, @scenario from pay.merchant m where m.id = @merchantId
+        returning *
+        """, new { id, merchantId, reference, amountMinor, LedgerService.Currency, scenario });
 
     public Task<StoredResponse> AuthorizeAsync(Actor merchant, Guid intentId, string key) =>
         StartAsync(merchant, intentId, "authorize", key, new { }, async (c, intent) =>
@@ -100,6 +103,7 @@ public sealed class PaymentService(Db db, AttemptEngine attempts, IRefundGuard r
         Func<NpgsqlConnection, Intent, Task<Attempt?>> prepare)
     {
         var merchantId = merchant.MerchantId!.Value;
+        provider.RequireEnabled(); // Otherwise it would stay without an answer forever.
         var (attempt, done) = await db.InTransactionAsync(async c =>
         {
             var existing = await Idempotency.BeginAsync(c, merchantId, operation, key, Idempotency.Hash(operation, intentId, request), intentId);

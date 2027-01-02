@@ -93,9 +93,9 @@ public sealed class Lab
     /// <summary>What the provider says it did. Independent of our own records, so it can contradict them.</summary>
     public async Task<JsonElement[]> ProviderDid(Guid group, string kind) =>
         [.. (await Provider.Get($"/sim/operations?group={group}")).Expect(200).Json.EnumerateArray().Where(o => o.GetProperty("kind").GetString() == kind)];
-    /// <summary>Notifications that reached a demo merchant's receiver.</summary>
+    /// <summary>Notifications that reached a demo merchant's receiver. One that somebody sent as a test is about no payment.</summary>
     public async Task<(string Type, string PaymentId)[]> SinkEvents(string merchant) =>
-        [.. (await Provider.Get($"/sink/{merchant}")).Expect(200).Json.EnumerateArray().Select(e => (e.GetProperty("event_type").GetString()!, JsonDocument.Parse(e.GetProperty("body").GetString()!).RootElement.GetProperty("data").GetProperty("id").ToString()))];
+        [.. (await Provider.Get($"/sink/{merchant}")).Expect(200).Json.EnumerateArray().Select(e => (e.GetProperty("event_type").GetString()!, JsonDocument.Parse(e.GetProperty("body").GetString()!).RootElement.GetProperty("data").TryGetProperty("id", out var id) ? id.ToString() : ""))];
     public async Task<Statement> CutStatement(int errors, int seed) => Json.Read<Statement>((await Provider.Post("/sim/statements", new { errors, seed })).Expect(200).Raw);
     public Task<Reply> Import(Statement s) => As("operator").Post("/v1/admin/reconciliation/import", new { source = "mock", csv = s.Csv, coverage_through = s.CoverageThrough });
 

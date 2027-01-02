@@ -8,3 +8,4 @@ artifacts
 .env
 docs
 tests/E2E/test-results
+shop-files

@@ -11,6 +11,7 @@ try
     {
         "migrate" => await Setup.MigrateAsync(lab),
         "setup" => await Setup.RunAsync(lab),
+        "shop-password" => await Setup.ShopPasswordAsync(lab),
         "demo" => await Demo.RunAsync(lab),
         "reconcile-demo" => await ReconcileDemo.RunAsync(lab),
         "fault-demo" => await FaultDemo.RunAsync(lab),
@@ -38,6 +39,7 @@ static int Usage()
         Commands
           migrate          apply migrations and nothing else, for a real installation
           setup            apply migrations, create the demo merchants and sign-ins
+          shop-password    --login NAME   a new password for somebody of a shop who forgot theirs
           demo             create synthetic activity through the public API
           smoke            one payment from creation to refund, then check the books
           reconcile-demo   [--payments 200] [--errors 24] [--seed 7]  plant statement errors and grade the reconciler

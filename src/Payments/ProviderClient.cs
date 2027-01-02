@@ -39,6 +39,14 @@ public sealed class ProviderOptions
     /// <summary>The provider is the simulator, which can be told to fail. A real one cannot, so there nobody may ask for it.</summary>
     public bool Sandbox { get; set; } = true;
 
+    /// <summary>Off where no provider is connected. Such an installation takes cash and transfers, and refuses to charge a card.</summary>
+    public bool Enabled { get; set; } = true;
+
+    public void RequireEnabled()
+    {
+        if (!Enabled) throw DomainException.Conflict("cards_off", "No payment provider is connected, so cards cannot be charged. Take cash or a transfer.");
+    }
+
     public void RequireSandboxFor(string? scenario)
     {
         if (scenario is not null && !Sandbox) throw DomainException.Invalid("sandbox_only", "sandbox_scenario only exists where payments are simulated.");

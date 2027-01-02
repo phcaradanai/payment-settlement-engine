@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ApiError, type Role, type Session, type Site } from './api';
+import { date, many, t, words, type Text } from './i18n';
 import { icons } from './icons';
 import { setStage } from './stage';
 
@@ -30,7 +31,7 @@ export function useFilter(name: string, initial = ''): [string, (value: string) 
   };
   return [query.get(name) ?? initial, set];
 }
-export const checked = (times: number) => (times === 0 ? '' : times === 1 ? 'checked once' : `checked ${times} times`);
+export const checked = (times: number) => (times === 0 ? '' : many(times, 'checked once', 'checked {n} times'));
 /** Brings a section into view when a link names it, once its content is there. */
 export function useArrival(ready: boolean) {
   const { hash } = useLocation();
@@ -41,7 +42,7 @@ export function Link({ to, children, className, current, describedBy }: { to: st
 }
 
 export const SessionContext = createContext<Session>(null!);
-export const SiteContext = createContext<Site>({ single_sign_on: null, staff_keys: true, sandbox: true });
+export const SiteContext = createContext<Site>({ single_sign_on: null, staff_keys: true, sandbox: true, shop_accounts: false, needs_setup: false, sign_up: false });
 export const useSite = () => useContext(SiteContext);
 export const useRole = (...roles: Role[]) => roles.includes(useContext(SessionContext).role);
 
@@ -83,7 +84,7 @@ export function useAction() {
     setBusy(true);
     setMessage(undefined);
     try { const text = await work(); if (text) setMessage({ text, bad: false }); }
-    catch (e) { setMessage({ text: e instanceof ApiError && e.status >= 500 ? `${e.message} Request ${e.requestId}` : (e as Error).message, bad: true }); }
+    catch (e) { setMessage({ text: e instanceof ApiError && e.status >= 500 ? `${e.message} ${t('Request {id}', { id: e.requestId ?? '' })}` : (e as Error).message, bad: true }); }
     finally { setBusy(false); }
   };
   return { busy, run, message, note: <p className={message?.bad ? 'note bad' : 'note'} role="status">{message?.text}</p> };
@@ -99,21 +100,21 @@ export const forgetKey = (intention: string) => keys.delete(intention);
 // ---- Formatting ----
 export const money = (minor: number) => `${minor < 0 ? '\u2212' : ''}${Math.floor(Math.abs(minor) / 100).toLocaleString('en-US')}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
 export const parseMoney = (text: string) => { const m = /^\s*(\d{1,8})(?:\.(\d{1,2}))?\s*$/.exec(text.replaceAll(',', '')); return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null; };
-export const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+export const time = (iso: string | null) => (iso ? date(iso, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
 /** In a list the hour says enough about today, and the day about everything before. What is opened gives the full time. */
-export const when = (iso: string) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB');
+export const when = (iso: string) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? date(d, { hour: '2-digit', minute: '2-digit' }) : date(d, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
+export const clock = (iso: string) => date(iso, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 export const short = (id: string) => id.slice(-8);
-export const words = (code: string) => { const s = code.replaceAll('_', ' ').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
-export const accountName = (code: string, merchant: string | null) => (merchant ? `${code.startsWith('merchant_receivable') ? 'Owed by' : 'Payable to'} ${merchant}` : ({ provider_clearing: 'Provider clearing', bank_clearing: 'Bank clearing', fee_revenue: 'Fee revenue', platform_funds: 'Our own money' } as Record<string, string>)[code.split(':')[0]!] ?? code);
+export { words };
+export const accountName = (code: string, merchant: string | null) => (merchant ? t(code.startsWith('merchant_receivable') ? 'Owed by {name}' : 'Payable to {name}', { name: merchant }) : ({ provider_clearing: t('Provider clearing'), bank_clearing: t('Bank clearing'), fee_revenue: t('Fee revenue'), platform_funds: t('Our own money') } as Record<string, string>)[code.split(':')[0]!] ?? code);
 
 const tones: Record<string, string> = {
   CAPTURED: 'done', PAID: 'done', SUCCEEDED: 'done', DELIVERED: 'done', PROCESSED: 'done', MATCHED: 'done', POSTED: 'done', RESOLVED: 'done', OK: 'done',
   FAILED: 'bad', DECLINED: 'bad', DEAD: 'bad', CONFLICT: 'bad', UNMATCHED: 'bad', DENIED: 'bad',
   UNKNOWN: 'wait', PENDING: 'wait', AUTH_PENDING: 'wait', CAPTURE_PENDING: 'wait', VOID_PENDING: 'wait', PROCESSING: 'wait', LOCKED: 'wait', OPEN: 'wait', PROPOSED: 'wait', RECEIVED: 'wait',
 };
-const labels: Record<string, string> = { AUTH_PENDING: 'Authorizing', CAPTURE_PENDING: 'Capturing', VOID_PENDING: 'Voiding', LOCKED: 'Approved', UNKNOWN: 'Outcome unknown', DEAD: 'Gave up' };
-export const stateName = (value: string) => labels[value] ?? words(value);
+const labels: Record<string, Text> = { AUTH_PENDING: 'Authorizing', CAPTURE_PENDING: 'Capturing', VOID_PENDING: 'Voiding', LOCKED: 'Approved', UNKNOWN: 'Outcome unknown', DEAD: 'Gave up' };
+export const stateName = (value: string) => (labels[value] ? t(labels[value]) : words(value));
 export const Status = ({ value, label }: { value: string; label?: string }) => <span className={`status ${tones[value] ?? 'idle'}`}>{label ?? stateName(value)}</span>;
 
 // ---- The spine: two sides around a centre line, the picture this console is built on ----
@@ -127,7 +128,7 @@ export function Spine({ left, right, leftTitle, rightTitle, most = 1 }: { left: 
     <div className={`side ${name}`}>
       <ul aria-label={title}>
         {slices.map(s => <li key={s.key} onPointerEnter={() => s.onPoint?.(true)} onPointerLeave={() => s.onPoint?.(false)}><span className="what">{s.label}</span>{s.amount !== null && <span className="amount">{money(s.amount)}</span>}</li>)}
-        {slices.length === 0 && <li className="none"><span className="what">No record</span></li>}
+        {slices.length === 0 && <li className="none"><span className="what">{t('No record')}</span></li>}
       </ul>
       <div className="beam" aria-hidden="true">{slices.map(s => s.amount !== null && s.amount > 0 && <i key={s.key} style={{ width: `${(100 * s.amount) / scale}%` }} />)}</div>
     </div>
@@ -139,7 +140,7 @@ export function Spine({ left, right, leftTitle, rightTitle, most = 1 }: { left: 
 export type StepState = 'done' | 'now' | 'busy' | 'stopped' | 'ahead';
 /** `children` says in words where it stands. The marks only make that quicker to see. */
 export function Steps({ label, steps, children }: { label: string; steps: [name: string, state: StepState][]; children: ReactNode }) {
-  const said: Record<StepState, string> = { done: 'done', now: 'reached', busy: 'in progress', stopped: 'stopped here', ahead: 'not yet' };
+  const said: Record<StepState, string> = { done: t('done'), now: t('reached'), busy: t('in progress'), stopped: t('stopped here'), ahead: t('not yet') };
   return (
     <div className="steps">
       <ol aria-label={label}>{steps.map(([name, state]) => <li key={name} className={state} aria-current={state === 'now' || state === 'busy' ? 'step' : undefined}><span>{name}</span><span className="hidden">, {said[state]}</span></li>)}</ol>
@@ -155,7 +156,7 @@ export const Say = ({ title, children, action }: { title: string; children?: Rea
 );
 /** What the panels leave free. The town turns so that what matters lies here. */
 export const View = ({ children }: { children?: ReactNode }) => (
-  <div className="view"><div className="open" data-view aria-hidden="true" />{children}{useSite().sandbox && <p className="synthetic">Simulated data. No real money.</p>}</div>
+  <div className="view"><div className="open" data-view aria-hidden="true" />{children}{useSite().sandbox && <p className="synthetic">{t('Simulated data. No real money.')}</p>}</div>
 );
 /** The top of something that was opened: its name, and the way back. */
 export const Top = ({ id, name, to, back }: { id: string; name: ReactNode; to: string; back: string }) => (
@@ -164,13 +165,13 @@ export const Top = ({ id, name, to, back }: { id: string; name: ReactNode; to: s
 
 // ---- Lists and choices ----
 /** One thing in a list. The link stays for the keyboard; the whole row is the target for the pointer. `place` lights up its building in the town. */
-export function Item({ to, name, note, end, mark = 'idle', current, place, children }: { to?: string; name: ReactNode; note?: ReactNode; end?: ReactNode; mark?: string; current?: boolean; place?: string; children?: ReactNode }) {
+export function Item({ to, name, note, end, mark = 'idle', picture, current, place, children }: { to?: string; name: ReactNode; note?: ReactNode; end?: ReactNode; mark?: string; picture?: ReactNode; current?: boolean; place?: string; children?: ReactNode }) {
   const open = (e: MouseEvent) => { if (to && !(e.target as HTMLElement).closest('a, button, input, select, label') && !getSelection()?.toString()) go(to); };
   const point = (over: boolean) => { if (place) setStage({ point: over ? place : '' }); };
   const tone = tones[mark] ?? (mark in icons ? mark : 'idle');
   return (
     <li className={`item ${to ? 'opens' : ''} ${current ? 'selected' : ''}`} onClick={open} onPointerEnter={() => point(true)} onPointerLeave={() => point(false)}>
-      <span className={`mark ${tone}`} aria-hidden="true">{icons[tone]}</span>
+      {picture ?? <span className={`mark ${tone}`} aria-hidden="true">{icons[tone]}</span>}
       <span className="what">{to ? <Link to={to} current={current}>{name}</Link> : <span>{name}</span>}{note && <span className="caption">{note}</span>}</span>
       <span className="end">{end}</span>
       {children && <div className="more">{children}</div>}
@@ -189,15 +190,15 @@ export function Choice({ label, value, options, onChange }: { label: string; val
 export function useMore(step: number, max = 500) {
   const [limit, setLimit] = useState(step);
   const more = (shown = 0, beyond = '') => shown >= limit && (limit < max
-    ? <p className="row"><button className="plain" onClick={() => setLimit(Math.min(max, limit * 3))}>Show more</button><span className="caption">The newest {limit} are shown.</span></p>
-    : <p className="caption">The newest {max} are shown. {beyond}</p>);
+    ? <p className="row"><button className="plain" onClick={() => setLimit(Math.min(max, limit * 3))}>{t('Show more')}</button><span className="caption">{t('The newest {n} are shown.', { n: limit })}</span></p>
+    : <p className="caption">{t('The newest {n} are shown.', { n: max })} {beyond}</p>);
   return [limit, more] as const;
 }
 export const Empty = ({ children }: { children: ReactNode }) => <p className="empty">{children}</p>;
 export function Load({ state, children }: { state: { data?: unknown; error?: string }; children: ReactNode }) {
   if (state.error && state.data === undefined) return <p className="note bad" role="alert">{state.error}</p>;
-  if (state.data === undefined) return <div className="loading" role="status"><span className="hidden">Loading</span><i /><i /><i /></div>;
-  return <>{state.error && <p className="note bad" role="alert">Showing older data. {state.error}</p>}{children}</>;
+  if (state.data === undefined) return <div className="loading" role="status"><span className="hidden">{t('Loading')}</span><i /><i /><i /></div>;
+  return <>{state.error && <p className="note bad" role="alert">{t('Showing older data.')} {state.error}</p>}{children}</>;
 }
 /** `minor` names the columns, counted from 1, that a phone leaves out so that the rest fits. They stay one tap away. */
 export function Table({ head, children, label, minor = [] }: { head: (string | [string, 'num'])[]; children: ReactNode; label: string; minor?: number[] }) {
@@ -207,12 +208,12 @@ export function Table({ head, children, label, minor = [] }: { head: (string | [
       <div className={['scroll', ...(all ? [] : minor.map(n => `minor-${n}`))].join(' ')} tabIndex={0} role="region" aria-label={label}>
         <table><thead><tr>{head.map((h, i) => (Array.isArray(h) ? <th key={i} className="num">{h[0]}</th> : <th key={i}>{h}</th>))}</tr></thead><tbody>{children}</tbody></table>
       </div>
-      {minor.length > 0 && <button className="link columns" onClick={() => setAll(!all)}>{all ? 'Show fewer columns' : 'Show every column'}</button>}
+      {minor.length > 0 && <button className="link columns" onClick={() => setAll(!all)}>{all ? t('Show fewer columns') : t('Show every column')}</button>}
     </div>
   );
 }
 /** For lists that are cut without a way to ask for more: says so. */
-export const Cut = ({ shown, of, children }: { shown: number; of: number; children?: ReactNode }) => (of > shown ? <p className="caption">{shown} of {of} are shown. {children}</p> : null);
+export const Cut = ({ shown, of, children }: { shown: number; of: number; children?: ReactNode }) => (of > shown ? <p className="caption">{t('{shown} of {of} are shown.', { shown, of })} {children}</p> : null);
 export function ReasonForm({ label, action, onDone, danger }: { label: string; action: (reason: string) => Promise<string | void>; onDone: () => void; danger?: boolean }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -221,8 +222,8 @@ export function ReasonForm({ label, action, onDone, danger }: { label: string; a
   const submit = (e: FormEvent) => { e.preventDefault(); void run(async () => { const text = await action(reason); setOpen(false); setReason(''); onDone(); return text; }); };
   return (
     <form className="reason" onSubmit={submit}>
-      <label>Reason, kept in the audit trail<input autoFocus value={reason} minLength={5} maxLength={500} required onChange={e => setReason(e.target.value)} /></label>
-      <div className="row"><button disabled={busy}>{label}</button><button type="button" className="plain" onClick={() => setOpen(false)}>Keep as is</button></div>
+      <label>{t('Reason, kept in the audit trail')}<input autoFocus value={reason} minLength={5} maxLength={500} required onChange={e => setReason(e.target.value)} /></label>
+      <div className="row"><button disabled={busy}>{label}</button><button type="button" className="plain" onClick={() => setOpen(false)}>{t('Keep as is')}</button></div>
       {note}
     </form>
   );

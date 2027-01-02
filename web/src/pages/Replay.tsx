@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { get, type Account, type Journal } from '../api';
+import { language, t } from '../i18n';
 import { icons } from '../icons';
 import { pilesOf, setPast } from '../stage';
 import { money, time, useAction, words } from '../ui';
@@ -20,7 +21,7 @@ async function load(): Promise<Past> {
     const after = await get<Account[]>('/v1/admin/ledger/accounts');
     if (accounts.length !== after.length || accounts.some((a, i) => a.debit_minor !== after[i]?.debit_minor || a.credit_minor !== after[i]?.credit_minor)) {
       if (tries < 4) continue;
-      throw new Error('New journals keep coming in, so the past cannot be put together. Try again in a moment.');
+      throw new Error(t('New journals keep coming in, so the past cannot be put together. Try again in a moment.'));
     }
     const sides = new Map(accounts.map(a => [a.id, a.normal_side]));
     const apply = (from: Map<string, number>, j: Journal, sign: 1 | -1) => { const to = new Map(from); for (const p of j.postings) to.set(p.account_id, (to.get(p.account_id) ?? 0) + (p.side === sides.get(p.account_id) ? sign : -sign) * p.amount_minor); return to; };
@@ -45,13 +46,14 @@ export function Replay({ said, children, onStand }: { said: ReactNode; children:
   const { busy, run, note } = useAction();
   const last = past?.journals.length ?? 0;
   const j = past?.journals[at - 1];
-  const first = last === MOST ? `before the last ${MOST} journals` : 'before the first journal';
+  const first = last === MOST ? t('before the last {n} journals', { n: MOST }) : t('before the first journal');
   useEffect(() => {
     if (!past) return;
     const accounts = put(past.accounts, past.stands[at]!);
     setPast(pilesOf(accounts), past.most);
-    onStand({ accounts, widest: past.widest, when: j ? `after journal ${j.seq}` : first });
-  }, [past, at]);
+    onStand({ accounts, widest: past.widest, when: j ? t('after journal {n}', { n: j.seq }) : first });
+    // The names in the town and the words above the accounts are handed over from here, so they are handed over again in the other language.
+  }, [past, at, language()]);
   useEffect(() => () => { setPast(null); onStand(); }, []);
   useEffect(() => {
     if (!playing) return;
@@ -59,25 +61,25 @@ export function Replay({ said, children, onStand }: { said: ReactNode; children:
     const next = setTimeout(() => setAt(at + 1), at === 0 ? 900 : Math.min(750, Math.max(110, 45_000 / last)));
     return () => clearTimeout(next);
   }, [playing, at, last]);
-  const start = () => run(async () => { const p = await load(); if (p.journals.length === 0) return 'Nothing has been posted yet.'; setPastBooks(p); setAt(0); setPlaying(true); });
+  const start = () => run(async () => { const p = await load(); if (p.journals.length === 0) return t('Nothing has been posted yet.'); setPastBooks(p); setAt(0); setPlaying(true); });
   if (!past) return (
     <div className="player">
-      <button className="round" aria-label="Replay the books" title="Replay the books" disabled={busy} onClick={() => void start()}>{icons.play}</button>
-      <div><strong>Replay the books</strong>{said}</div>
+      <button className="round" aria-label={t('Replay the books')} title={t('Replay the books')} disabled={busy} onClick={() => void start()}>{icons.play}</button>
+      <div><strong>{t('Replay the books')}</strong>{said}</div>
       {children}
       {note}
     </div>
   );
-  const verb = playing ? 'Pause' : at >= last ? 'Play again' : 'Play';
+  const verb = playing ? t('Pause') : at >= last ? t('Play again') : t('Play');
   return (
-    <section className="player" aria-label="Replay of the books">
+    <section className="player" aria-label={t('Replay of the books')}>
       <button className="round" aria-label={verb} title={verb} onClick={() => { if (at >= last) setAt(0); setPlaying(!playing); }}>{playing ? icons.pause : icons.play}</button>
       <div>
-        {j ? <><strong>{words(j.purpose)}, {money(j.total_minor)}</strong><span className="caption">Journal {j.seq}, {time(j.created_at)}</span></>
+        {j ? <><strong>{words(j.purpose)}, {money(j.total_minor)}</strong><span className="caption">{t('Journal {n}, {time}', { n: j.seq, time: time(j.created_at) })}</span></>
           : <strong>{first[0]!.toUpperCase() + first.slice(1)}</strong>}
-        <input type="range" min={0} max={last} value={at} aria-label="Journal to go back to" aria-valuetext={j ? `Journal ${j.seq}, ${words(j.purpose)}, ${money(j.total_minor)} baht` : 'Before the first one'} onPointerDown={() => setPlaying(false)} onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
+        <input type="range" min={0} max={last} value={at} aria-label={t('Journal to go back to')} aria-valuetext={j ? t('Journal {n}, {kind}, {amount} baht', { n: j.seq, kind: words(j.purpose), amount: money(j.total_minor) }) : t('Before the first one')} onPointerDown={() => setPlaying(false)} onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
       </div>
-      <button className="plain" onClick={() => { setPlaying(false); setPastBooks(undefined); setPast(null); onStand(); }}>Back to now</button>
+      <button className="plain" onClick={() => { setPlaying(false); setPastBooks(undefined); setPast(null); onStand(); }}>{t('Back to now')}</button>
     </section>
   );
 }

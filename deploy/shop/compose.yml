@@ -1,0 +1,97 @@
+# One shop on its own computer: a database, the program and a daily backup. No payment provider, no simulator, no Kafka, no demo data.
+# People do not start this by hand. They double-click open-shop.cmd (Windows) or open-shop.command (Mac, Linux). See docs/shop/.
+name: pse-shop
+
+x-app: &app
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 512m
+
+x-env: &env
+  ASPNETCORE_ENVIRONMENT: Shop
+  Database__ConnectionString: Host=db;Database=pse;Username=pse_app;Password=${PSE_SHOP_DB_APP_PASSWORD:?open the shop with open-shop.cmd or open-shop.command};Gss Encryption Mode=Disable;Maximum Pool Size=20;Application Name=pse
+  Provider__Enabled: "false"
+  Access__StaffKeys: "false"
+  Shop__Accounts: "true"
+  Shop__Setup: "true"
+  Notifications__MasterSecret: ${PSE_SHOP_NOTIFICATION_SECRET}
+  AllowedHosts: localhost;127.0.0.1
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment: { POSTGRES_PASSWORD: "${PSE_SHOP_DB_ADMIN_PASSWORD}", PSE_DB_OWNER_PASSWORD: "${PSE_SHOP_DB_OWNER_PASSWORD}" }
+    volumes: ["data:/var/lib/postgresql/data", "./db-init:/docker-entrypoint-initdb.d:ro"]
+    networks: [inside]
+    mem_limit: 512m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1 -d pse"], interval: 2s, timeout: 3s, retries: 60 }
+
+  migrate:
+    <<: *app
+    restart: "no"
+    build: &tools { context: ../.., dockerfile: deploy/compose/Dockerfile, target: tools }
+    image: pse-shop-tools
+    command: migrate
+    environment: &tools-env
+      <<: *env
+      Tools__OwnerConnection: Host=db;Database=pse;Username=pse_owner;Password=${PSE_SHOP_DB_OWNER_PASSWORD};Gss Encryption Mode=Disable
+      Tools__AppPassword: ${PSE_SHOP_DB_APP_PASSWORD}
+    networks: [inside]
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, target: api }
+    image: pse-shop-api
+    environment: *env
+    # Only this computer can reach it. Other devices need TLS, which is what online.yml is for.
+    ports: ["127.0.0.1:${PSE_SHOP_PORT:-8090}:8080"]
+    networks: [inside, outside]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  worker:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, target: worker }
+    image: pse-shop-worker
+    environment: *env
+    networks: [inside]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  # Writes the whole shop into one file, once a day and before every update.
+  backup:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    init: true
+    entrypoint: ["sh", "/backup.sh"]
+    command: ["daily"]
+    environment: { PGHOST: db, PGDATABASE: pse, PGUSER: pse_owner, PGPASSWORD: "${PSE_SHOP_DB_OWNER_PASSWORD}", TZ: "${PSE_SHOP_TIME_ZONE:-Asia/Bangkok}" }
+    volumes: ["./backup.sh:/backup.sh:ro", "${PSE_SHOP_FILES:-../../shop-files}/backups:/backups"]
+    networks: [inside]
+    mem_limit: 256m
+    # Not on migrate: the backup before an update has to come before the update.
+    depends_on: { db: { condition: service_healthy } }
+
+  # Not started with the shop. Used as: docker compose run --rm tools shop-password --login NAME
+  tools:
+    <<: *app
+    restart: "no"
+    build: *tools
+    image: pse-shop-tools
+    profiles: [tools]
+    environment: *tools-env
+    networks: [inside]
+
+networks:
+  inside: { internal: true }
+  outside: {}
+volumes: { data: {} }

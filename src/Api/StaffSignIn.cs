@@ -38,7 +38,10 @@ public sealed class SsoOptions
 }
 
 /// <param name="Sandbox">No real money: the provider behind this installation is a simulator.</param>
-public sealed record SessionOptions(string? SingleSignOn, bool StaffKeys, bool Sandbox);
+/// <param name="ShopAccounts">People of a shop sign in with a name and a password.</param>
+/// <param name="SignUp">Anybody may open a shop here.</param>
+/// <param name="NeedsSetup">There is no shop yet, and whoever opens this page may open the first one.</param>
+public sealed record SessionOptions(string? SingleSignOn, bool StaffKeys, bool Sandbox, bool ShopAccounts, bool NeedsSetup, bool SignUp);
 public sealed record SignedOut(string? ProviderSignOutUrl);
 
 /// <summary>
@@ -132,10 +135,10 @@ public static class StaffSignIn
         };
     }
 
-    public static void Map(WebApplication app, SsoOptions sso, AccessOptions access, ProviderOptions provider)
+    public static void Map(WebApplication app, SsoOptions sso, AccessOptions access, ProviderOptions provider, ShopOptions shop)
     {
         var session = app.MapGroup("/v1/session").WithTags("Access");
-        session.MapGet("/options", () => new SessionOptions(sso.Enabled ? sso.Name : null, access.StaffKeys, provider.Sandbox)).Open().WithSummary("Read which ways to sign in there are");
+        session.MapGet("/options", async (ShopAccounts accounts, CancellationToken ct) => new SessionOptions(sso.Enabled ? sso.Name : null, access.StaffKeys, provider is { Enabled: true, Sandbox: true }, shop.Accounts, await accounts.NeedsSetupAsync(ct), shop is { Accounts: true, SignUp: true })).Open().WithSummary("Read which ways to sign in there are");
         session.MapGet("/start", async (string? returnTo, HttpContext h, StaffSessions sessions, CancellationToken ct) =>
         {
             if (!sso.Enabled) throw DomainException.NotFound("Sign-in with a company account");
@@ -155,12 +158,18 @@ public static class StaffSignIn
                 h.Response.Redirect("/?sign_in=unreachable");
             }
         }).Open().Produces(302).ProducesProblem(404).WithSummary("Go to the sign-in page of the company").WithDescription("Comes back to returnTo, a path of the console, with a session cookie.");
-        session.MapPost("/end", async (HttpContext h, StaffSessions sessions, CancellationToken ct) =>
+        session.MapPost("/end", async (HttpContext h, StaffSessions sessions, ShopAccounts accounts, CancellationToken ct) =>
         {
             if (!IsFromOwnPage(h.Request)) throw new DomainException(403, "cross_site_request", "A signed-in browser may only change something from a page of this console.");
             var idToken = h.Request.Cookies[Cookie] is { } token ? await sessions.CloseAsync(token, h.TraceIdentifier) : null;
             h.Response.Cookies.Delete(Cookie, CookieOptions);
-            if (!sso.Enabled) return new SignedOut(null);
+            if (h.Request.Cookies[ShopEndpoints.Cookie] is { } shopToken)
+            {
+                await accounts.SignOutAsync(shopToken);
+                h.Response.Cookies.Delete(ShopEndpoints.Cookie, ShopEndpoints.CookieFor(h));
+            }
+            // Whoever only had a session of a shop was never at the company's sign-in page.
+            if (!sso.Enabled || h.Request.Cookies[Cookie] is null) return new SignedOut(null);
             // Otherwise the next click on "sign in" would let whoever sits here in without a question.
             try
             {

@@ -15,7 +15,9 @@ public sealed class SecurityTests(PseSystem system) : IClassFixture<PseSystem>
         var endpoints = system.Api.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Where(e => e.RoutePattern.RawText!.StartsWith("/v1", StringComparison.Ordinal)).ToList();
         Assert.True(endpoints.Count > 35);
         Assert.All(endpoints, e => Assert.True(e.Metadata.GetMetadata<RequiredRoles>() is not null || e.Metadata.GetMetadata<OpenEndpoint>() is not null, $"{e.DisplayName} has no access rule"));
-        Assert.Equal(["/v1/session/end", "/v1/session/options", "/v1/session/start", "/v1/webhooks/mock"], endpoints.Where(e => e.Metadata.GetMetadata<OpenEndpoint>() is not null).Select(e => e.RoutePattern.RawText).Order());
+        // Customers have no account. They see pictures of products, and a receipt whose address they were given.
+        Assert.Equal(["/v1/photos/{id:guid}", "/v1/receipts/{token}", "/v1/receipts/{token}/pay", "/v1/session/end", "/v1/session/options", "/v1/session/shop", "/v1/session/start", "/v1/setup", "/v1/webhooks/mock"],
+            endpoints.Where(e => e.Metadata.GetMetadata<OpenEndpoint>() is not null).Select(e => e.RoutePattern.RawText).Order());
     }
 
     [Theory]

@@ -19,18 +19,22 @@ x-core-env: &core-env
   Notifications__MasterSecret: ${PSE_NOTIFICATION_SECRET}
   Notifications__AllowedHosts__0: provider:8080
   RateLimit__PerSecond: ${PSE_RATE_LIMIT:-200}
+  RateLimit__SignInsPerMinute: ${PSE_RATE_LIMIT:-200}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${PSE_OTLP:-}
   OTEL_METRIC_EXPORT_INTERVAL: "10000"
 
 x-personas: &personas
   Sandbox__Personas__0__Name: Mango Stall
   Sandbox__Personas__0__Role: merchant
+  Sandbox__Personas__0__Category: fruit
   Sandbox__Personas__0__Token: ${PSE_DEMO_MANGO}
   Sandbox__Personas__1__Name: Noodle Bar
   Sandbox__Personas__1__Role: merchant
+  Sandbox__Personas__1__Category: noodles
   Sandbox__Personas__1__Token: ${PSE_DEMO_NOODLE}
   Sandbox__Personas__2__Name: Quiet Bookshop
   Sandbox__Personas__2__Role: merchant
+  Sandbox__Personas__2__Category: books
   Sandbox__Personas__2__Token: ${PSE_DEMO_BOOKSHOP}
   Sandbox__Personas__3__Name: Olivia
   Sandbox__Personas__3__Role: operator
@@ -126,6 +130,10 @@ services:
     environment:
       <<: [*core-env, *personas]
       Sandbox__Enabled: "true"
+      # Anybody who looks at the demo can open a shop of their own in it.
+      Shop__Accounts: "true"
+      Shop__SignUp: "true"
+      Shop__SignUpsPerHour: "500" # Nobody but this computer gets here, and the browser tests open many.
     ports: ["127.0.0.1:${PSE_PORT:-18080}:8080"]
     depends_on: { setup: { condition: service_completed_successfully }, provider: { condition: service_started } }
     mem_limit: 768m

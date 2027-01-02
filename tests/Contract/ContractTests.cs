@@ -43,6 +43,14 @@ public sealed class ContractTests(PseSystem system) : IClassFixture<PseSystem>
     [InlineData("CreateMerchantRequest", "name", "fee_bps")]
     [InlineData("RotateRequest")]
     [InlineData("WebhookUrlRequest", "url")]
+    [InlineData("CreateSaleRequest", "lines", "method", "total_minor")]
+    [InlineData("SetupRequest", "shop_name", "category", "owner_name", "login", "password")]
+    [InlineData("SignInRequest", "login", "password")]
+    [InlineData("PersonRequest", "name", "login", "password", "role")]
+    [InlineData("PasswordRequest", "password")]
+    [InlineData("ProductRequest", "name", "price_minor")]
+    [InlineData("OpenDrawerRequest", "opening_minor")]
+    [InlineData("CloseDrawerRequest", "counted_minor")]
     public void The_OpenAPI_file_requires_exactly_what_the_API_requires(string request, params string[] fields)
     {
         var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "contracts", "openapi.json")))!["components"]!["schemas"]![request]!;

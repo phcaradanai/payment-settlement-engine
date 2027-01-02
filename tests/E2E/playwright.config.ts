@@ -16,6 +16,7 @@ export default defineConfig({
     baseURL,
     channel: process.env.PSE_BROWSER || undefined, // msedge or chrome uses an installed browser
     viewport: { width: 1360, height: 860 },
+    locale: 'en-US', timezoneId: 'UTC', // in Thailand, or with a Thai browser, the console starts in Thai: see shop.spec.ts
     screenshot: 'only-on-failure',
     actionTimeout: 15_000,
   },

@@ -31,13 +31,13 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
 
-  # Each on its own copy of the system: run like production, and lose the database.
+  # Each on its own copy of the system: run like production, lose the database, and be a shop on its own computer.
   drills:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { drill: [production-drill, pitr-drill] }
+      matrix: { drill: [production-drill, pitr-drill, shop-drill] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

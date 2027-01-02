@@ -1,0 +1,32 @@
+# On top of compose.yml, for a server with a domain name: phones and other computers can reach the shop, over https only.
+# Caddy fetches and renews the certificate by itself. Started with: sh deploy/shop/shop.sh online shop.example.com
+services:
+  api:
+    environment:
+      AllowedHosts: ${PSE_SHOP_DOMAIN:?which domain name}
+      Http__TrustedProxies__0: ${PSE_SHOP_EDGE:-10.213.9.0/24}
+      # The first one to open a shop has to know this. It is part of the link that the installation shows.
+      Shop__SetupCode: ${PSE_SHOP_SETUP_CODE}
+      # "true" lets anybody open a shop here: one installation for many shops.
+      Shop__SignUp: ${PSE_SHOP_SIGN_UP:-false}
+    ports: !reset []
+    networks: { inside: {}, edge: {} }
+
+  proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment: { SHOP_DOMAIN: "${PSE_SHOP_DOMAIN}", SHOP_TLS: "${PSE_SHOP_TLS:-}" }
+    ports: ["${PSE_SHOP_HTTP_PORT:-80}:80", "${PSE_SHOP_HTTPS_PORT:-443}:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data", "caddy:/config"]
+    networks: [edge]
+    mem_limit: 128m
+    depends_on: { api: { condition: service_healthy } }
+
+networks:
+  edge: { ipam: { config: [{ subnet: "${PSE_SHOP_EDGE:-10.213.9.0/24}" }] } }
+volumes: { certificates: {}, caddy: {} }
